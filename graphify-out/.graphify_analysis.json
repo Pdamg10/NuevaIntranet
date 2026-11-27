@@ -1,0 +1,311 @@
+{
+  "communities": {
+    "0": [
+      "assets_js_app",
+      "assets_js_app_animateelement",
+      "assets_js_app_animateelement_trigger",
+      "assets_js_app_aplicaridiomaenvivo",
+      "assets_js_app_bindsmoothscrolllinks",
+      "assets_js_app_boot",
+      "assets_js_app_cancelsmoothscroll",
+      "assets_js_app_clearlangcookie",
+      "assets_js_app_decodificarunicode",
+      "assets_js_app_initall",
+      "assets_js_app_initempresatabs",
+      "assets_js_app_initfaq",
+      "assets_js_app_initfoldreveal",
+      "assets_js_app_initformularios",
+      "assets_js_app_initformularios_resetdropzone",
+      "assets_js_app_initgaleriavideos",
+      "assets_js_app_initgaleriavideos_bindvideotriggers",
+      "assets_js_app_initgaleriavideos_cerrarvideomodal",
+      "assets_js_app_initheaderbehavior",
+      "assets_js_app_isstandalonebackofficepage",
+      "assets_js_app_normalizarcvg",
+      "assets_js_app_normnoticia",
+      "assets_js_app_rendercardnoticia",
+      "assets_js_app_renderfooter",
+      "assets_js_app_renderheader",
+      "assets_js_app_separarfechahora",
+      "assets_js_app_setlangcookie",
+      "assets_js_app_smoothscrollto",
+      "assets_js_app_smoothscrollto_step"
+    ],
+    "1": [
+      "assets_js_cumpleanos",
+      "assets_js_cumpleanos_abrir",
+      "assets_js_cumpleanos_ajustartarjeta",
+      "assets_js_cumpleanos_buscar",
+      "assets_js_cumpleanos_cap",
+      "assets_js_cumpleanos_capturar",
+      "assets_js_cumpleanos_cargarscript",
+      "assets_js_cumpleanos_celebrar",
+      "assets_js_cumpleanos_cerrar",
+      "assets_js_cumpleanos_conestado",
+      "assets_js_cumpleanos_descargarimagen",
+      "assets_js_cumpleanos_descargarpdf",
+      "assets_js_cumpleanos_el",
+      "assets_js_cumpleanos_esperarimagenes",
+      "assets_js_cumpleanos_init",
+      "assets_js_cumpleanos_nombrearchivo",
+      "assets_js_cumpleanos_pad",
+      "assets_js_cumpleanos_poblarfiltros",
+      "assets_js_cumpleanos_ponerfoto",
+      "assets_js_cumpleanos_silueta",
+      "assets_js_cumpleanos_tarjeta"
+    ],
+    "2": [
+      "argparse",
+      "json",
+      "os",
+      "pil",
+      "sys",
+      "tools_generar_cumpleaneros",
+      "tools_generar_cumpleaneros_cuadrada",
+      "tools_generar_cumpleaneros_leer_csv",
+      "tools_generar_cumpleaneros_limpiar",
+      "tools_generar_cumpleaneros_main",
+      "tools_generar_cumpleaneros_parece_placeholder",
+      "tools_generar_cumpleaneros_rationale_2",
+      "tools_generar_cumpleaneros_rationale_52"
+    ],
+    "3": [
+      "assets_js_app_getjson",
+      "assets_js_app_initnoticias",
+      "assets_js_app_initnoticias_abrirdetallenoticia",
+      "assets_js_app_initnoticias_actualizarbannerfiltros",
+      "assets_js_app_initnoticias_bindnoticiaevents",
+      "assets_js_app_initnoticias_cambiarslidecard",
+      "assets_js_app_initnoticias_cargarlistanoticias",
+      "assets_js_app_initnoticias_cerrardetallenoticia",
+      "assets_js_app_initnoticias_dibujar",
+      "assets_js_app_initnoticias_iniciarautocarruselnoticias",
+      "assets_js_app_initnoticias_obtenerfiltrosactivos",
+      "assets_js_app_initnoticias_renderdetailslide",
+      "assets_js_app_initnoticias_renderpaginacion"
+    ],
+    "4": [
+      "api_prensa_admin",
+      "api_prensa_admin_cargarhistorial",
+      "api_prensa_admin_cargarusuarios",
+      "api_prensa_admin_closure_1",
+      "api_prensa_admin_closure_2",
+      "api_prensa_admin_guardararchivosimagensubidos",
+      "api_prensa_admin_intentarloginremoto5001",
+      "api_prensa_admin_limpiarcachesnoticias",
+      "api_prensa_admin_normalizargaleriaimagenes",
+      "api_prensa_admin_publicarremoto5001",
+      "api_prensa_admin_registrarversionhistorial"
+    ],
+    "5": [
+      "api_lib",
+      "api_lib_clean",
+      "api_lib_csv_append",
+      "api_lib_fail",
+      "api_lib_input_data",
+      "api_lib_must_post",
+      "api_lib_notify",
+      "api_lib_out",
+      "api_lib_valid_mail"
+    ],
+    "6": [
+      "assets_js_app_esc",
+      "assets_js_app_initpaginagaleria",
+      "assets_js_app_initpaginagaleria_cerrarlightbox",
+      "assets_js_app_initpaginagaleria_getfotofull",
+      "assets_js_app_initpaginagaleria_getfotothumb",
+      "assets_js_app_initpaginagaleria_mostrarfotolightbox",
+      "assets_js_app_initpaginagaleria_rendercoladagrid",
+      "assets_js_app_initpaginagaleria_rendergaleriacompleta",
+      "assets_js_app_initpaginagaleria_renderlightboxthumbs"
+    ],
+    "7": [
+      "api_noticias",
+      "api_noticias_closure_1",
+      "api_noticias_closure_2",
+      "api_noticias_closure_3",
+      "api_noticias_closure_4",
+      "api_noticias_closure_5",
+      "api_noticias_closure_6",
+      "api_noticias_httpget"
+    ],
+    "8": [
+      "assets_js_app_initheroslider",
+      "assets_js_app_initheroslider_nextslide",
+      "assets_js_app_initheroslider_prevslide",
+      "assets_js_app_initheroslider_resetinterval",
+      "assets_js_app_initheroslider_showslide",
+      "assets_js_app_initheroslider_updateherocontent"
+    ],
+    "9": [
+      "assets_js_app_initproductoscatalogo",
+      "assets_js_app_initproductoscatalogo_abrirfichaporindice",
+      "assets_js_app_initproductoscatalogo_bindproductactionbuttons",
+      "assets_js_app_initproductoscatalogo_cerrarfichamodal",
+      "assets_js_app_initproductoscatalogo_cotizarproducto",
+      "assets_js_app_initproductoscatalogo_renderorderedcatalog"
+    ],
+    "10": [
+      "api_admin_datos",
+      "api_admin_datos_leercsvcomoarray",
+      "api_admin_datos_leercsvdefuente"
+    ],
+    "11": [
+      "api_contacto"
+    ],
+    "12": [
+      "api_cv"
+    ]
+  },
+  "cohesion": {
+    "0": 0.11576354679802955,
+    "1": 0.22857142857142856,
+    "2": 0.24358974358974358,
+    "3": 0.3076923076923077,
+    "4": 0.2,
+    "5": 0.2777777777777778,
+    "6": 0.4722222222222222,
+    "7": 0.25,
+    "8": 0.7333333333333333,
+    "9": 0.6,
+    "10": 1.0,
+    "11": 1.0,
+    "12": 1.0
+  },
+  "gods": [
+    {
+      "id": "assets_js_app_boot",
+      "label": "boot()",
+      "degree": 14
+    },
+    {
+      "id": "assets_js_app_initnoticias",
+      "label": "initNoticias()",
+      "degree": 13
+    },
+    {
+      "id": "assets_js_app_esc",
+      "label": "esc()",
+      "degree": 12
+    },
+    {
+      "id": "assets_js_app_initpaginagaleria",
+      "label": "initPaginaGaleria()",
+      "degree": 9
+    },
+    {
+      "id": "assets_js_cumpleanos_init",
+      "label": "init()",
+      "degree": 8
+    },
+    {
+      "id": "assets_js_app_initnoticias_cargarlistanoticias",
+      "label": "cargarListaNoticias()",
+      "degree": 8
+    },
+    {
+      "id": "tools_generar_cumpleaneros_main",
+      "label": "main()",
+      "degree": 7
+    },
+    {
+      "id": "assets_js_app_initheroslider",
+      "label": "initHeroSlider()",
+      "degree": 7
+    },
+    {
+      "id": "assets_js_app_initproductoscatalogo",
+      "label": "initProductosCatalogo()",
+      "degree": 7
+    },
+    {
+      "id": "assets_js_cumpleanos_buscar",
+      "label": "buscar()",
+      "degree": 6
+    }
+  ],
+  "surprises": [
+    {
+      "source": "cargarListaNoticias()",
+      "target": "normNoticia()",
+      "source_files": [
+        "assets/js/app.js",
+        "assets/js/app.js"
+      ],
+      "confidence": "INFERRED",
+      "relation": "indirect_call",
+      "note": "Bridges community 0 → community 3"
+    },
+    {
+      "source": "updateHeroContent()",
+      "target": "bindSmoothScrollLinks()",
+      "source_files": [
+        "assets/js/app.js",
+        "assets/js/app.js"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "note": "Bridges community 0 → community 8"
+    },
+    {
+      "source": "boot()",
+      "target": "initPaginaGaleria()",
+      "source_files": [
+        "assets/js/app.js",
+        "assets/js/app.js"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "note": "Bridges community 0 → community 6"
+    },
+    {
+      "source": "boot()",
+      "target": "initProductosCatalogo()",
+      "source_files": [
+        "assets/js/app.js",
+        "assets/js/app.js"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "note": "Bridges community 0 → community 9"
+    },
+    {
+      "source": "abrirDetalleNoticia()",
+      "target": "esc()",
+      "source_files": [
+        "assets/js/app.js",
+        "assets/js/app.js"
+      ],
+      "confidence": "EXTRACTED",
+      "relation": "calls",
+      "note": "Bridges community 3 → community 6"
+    }
+  ],
+  "questions": [
+    {
+      "type": "bridge_node",
+      "question": "Why does `initNoticias()` connect `Community 3` to `Community 0`?",
+      "why": "High betweenness centrality (0.052) - this node is a cross-community bridge."
+    },
+    {
+      "type": "verify_inferred",
+      "question": "Are the 4 inferred relationships involving `init()` (e.g. with `cumpleanos.js` and `cerrar()`) actually correct?",
+      "why": "`init()` has 4 INFERRED edges - model-reasoned connections that need verification."
+    },
+    {
+      "type": "low_cohesion",
+      "question": "Should `Community 0` be split into smaller, more focused modules?",
+      "why": "Cohesion score 0.11576354679802955 - nodes in this community are weakly interconnected."
+    },
+    {
+      "type": "bridge_node",
+      "question": "Why does `boot()` connect `Community 0` to `Community 8`, `Community 9`, `Community 3`, `Community 6`?",
+      "why": "High betweenness centrality (0.035) - this node is a cross-community bridge."
+    },
+    {
+      "type": "bridge_node",
+      "question": "Why does `esc()` connect `Community 6` to `Community 0`, `Community 8`, `Community 3`, `Community 9`?",
+      "why": "High betweenness centrality (0.035) - this node is a cross-community bridge."
+    }
+  ]
+}

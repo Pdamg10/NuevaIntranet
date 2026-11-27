@@ -1,0 +1,17 @@
+# AIEF: keep framework boilerplate out of the knowledge graph
+.aief/
+.agents/
+CLAUDE.md
+GEMINI.md
+AGENTS.md
+.cursorrules
+CODEX.md
+.vscode/copilot-instructions.md
+memory/README.md
+
+# Datos privados/runtime y binarios pesados
+storage/
+data/cumpleaneros.json
+assets/img/
+assets/media/
+
