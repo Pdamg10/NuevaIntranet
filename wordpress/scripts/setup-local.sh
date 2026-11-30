@@ -1,15 +1,36 @@
 #!/usr/bin/env bash
-# Inicializa WordPress local en el puerto 8080 (idempotente):
-# - Crea .env desde .env.example si no existe
-# - Levanta MySQL + WordPress en Docker
-# - Instala WordPress en español, activa el tema cvg-alcasa, crea las 6 páginas y permalinks
+# ==============================================================================
+# Inicialización idempotente de WordPress en Docker (:8080) — CVG Alcasa
+# ==============================================================================
+# Propósito:
+#   Levanta y configura completamente la instancia local/Ubuntu de WordPress:
+#     1. Genera `wordpress/.env` desde `.env.example` si aún no existe.
+#     2. Inicia los contenedores `db` (MySQL 8.0) y `wordpress` (PHP 8.2 + Apache).
+#     3. Instala WordPress en español (`es_ES`) y zona horaria `America/Caracas`.
+#     4. Activa el tema `cvg-alcasa`, crea/verifica las 6 páginas institucionales
+#        con sus plantillas y fija `/inicio/` como página frontal estática.
+#     5. Activa el plugin `cvg-alcasa-core` (si está presente) y configura permalinks.
+#
+# Prerrequisitos:
+#   - Docker en ejecución y Docker Compose v2 (`docker compose`) o v1 (`docker-compose`).
+#   - Archivo `wordpress/.env` (o se creará automáticamente con valores de `.env.example`).
+#
+# Variables clave (desde `wordpress/.env`):
+#   WP_HOME, WP_ADMIN_USER, WP_ADMIN_PASSWORD, WP_ADMIN_EMAIL, WP_PORT, MYSQL_*.
+#
+# Idempotencia:
+#   Seguro de reejecutar: omite `core install` si ya hay BD inicializada y reutiliza
+#   las páginas existentes buscándolas por slug antes de crearlas.
+# ==============================================================================
 
+# Modo estricto: detiene el script ante errores, variables indefinidas o fallos en pipes.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${WP_DIR}"
 
+# --- Detección compatible de Docker Compose (prefiere plugin v2 sobre binario legacy v1) ---
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     COMPOSE_CMD=(docker compose)
 elif command -v docker-compose >/dev/null 2>&1; then
@@ -19,6 +40,7 @@ else
     exit 1
 fi
 
+# Crea `.env` a partir de la plantilla solo en la primera ejecución (no sobrescribe claves existentes).
 if [ ! -f ".env" ]; then
     cp .env.example .env
     echo "Creado wordpress/.env desde .env.example (revisa y cambia contraseñas si es necesario)."
@@ -35,15 +57,20 @@ WP_USER="${WP_ADMIN_USER:-alcasa_admin}"
 WP_PASS="${WP_ADMIN_PASSWORD:-AlcasaAdmin#2026_Cambia}"
 WP_EMAIL="${WP_ADMIN_EMAIL:-sistemas@alcasa.com.ve}"
 
+# Asegura que el directorio del bind mount exista con el usuario actual antes de levantar Docker
+# (evita que el daemon Docker lo cree automáticamente propiedad de root).
 mkdir -p wp-content/plugins/cvg-alcasa-core
 
+# --- Etapa 1/5: Arranque de base de datos y servidor web ---
 echo "1/5 Levantando contenedores WordPress + MySQL en ${WP_URL}..."
 "${COMPOSE_CMD[@]}" up -d db wordpress
 
+# Wrapper de WP-CLI: usa el perfil `tools` y `--rm` para no acumular contenedores detenidos.
 wp_cli() {
     "${COMPOSE_CMD[@]}" --profile tools run --rm wpcli "$@"
 }
 
+# --- Etapa 2/5: Espera activa hasta que MySQL acepte consultas desde WordPress (máx. 60 s) ---
 echo "2/5 Esperando a que WordPress y MySQL estén disponibles..."
 for i in $(seq 1 30); do
     if wp_cli db check >/dev/null 2>&1; then
@@ -56,6 +83,7 @@ for i in $(seq 1 30); do
     fi
 done
 
+# --- Etapa 3/5: Instalación base e internacionalización (idempotente) ---
 echo "3/5 Instalando o verificando instalación base de WordPress..."
 if ! wp_cli core is-installed >/dev/null 2>&1; then
     wp_cli core install \
@@ -67,14 +95,18 @@ if ! wp_cli core is-installed >/dev/null 2>&1; then
         --skip-email
 fi
 
+# La descarga del paquete de idioma requiere salida a internet; `|| true` evita fallar en LAN aislada.
 wp_cli language core install es_ES >/dev/null 2>&1 || true
 wp_cli site switch-language es_ES >/dev/null 2>&1 || true
 wp_cli option update timezone_string "America/Caracas"
 wp_cli option update blogdescription "Portal Oficial Institucional — Industria Básica del Aluminio en Venezuela"
 
+# --- Etapa 4/5: Activación de tema, páginas institucionales y plugin ---
 echo "4/5 Activando tema cvg-alcasa y creando páginas institucionales..."
 wp_cli theme activate cvg-alcasa
 
+# Crea una página por slug solo si no existe, asigna su plantilla PHP del tema
+# y devuelve el ID en la última línea de stdout para su captura por el llamador.
 ensure_page() {
     local slug="$1"
     local title="$2"
@@ -96,6 +128,8 @@ ensure_page() {
     echo "${page_id}"
 }
 
+# Las 6 páginas públicas que replican la arquitectura de navegación del portal v2.
+# `tail -n 1` extrae únicamente el ID impreso al final de ensure_page().
 INICIO_ID="$(ensure_page "inicio" "Inicio" "" | tail -n 1)"
 ensure_page "productos" "Catálogo de Productos 2025" "page-productos.php" >/dev/null
 ensure_page "galeria" "Galería Multimedia e Industrial" "page-galeria.php" >/dev/null
@@ -103,6 +137,7 @@ ensure_page "prensa" "Pulso Industrial CVG Alcasa" "page-prensa.php" >/dev/null
 ensure_page "periodico" "Periódico Digital CVG Alcasa" "page-periodico.php" >/dev/null
 ensure_page "cumpleaneros" "Nuestros Cumpleañeros" "page-cumpleaneros.php" >/dev/null
 
+# Fija "Inicio" como portada estática para activar `front-page.php` del tema cvg-alcasa.
 wp_cli option update show_on_front page
 wp_cli option update page_on_front "${INICIO_ID}"
 
@@ -111,6 +146,8 @@ if [ -f "wp-content/plugins/cvg-alcasa-core/cvg-alcasa-core.php" ]; then
     wp_cli plugin activate cvg-alcasa-core
 fi
 
+# --- Etapa 5/5: Enlaces permanentes amigables ---
+# `--hard` fuerza la escritura de reglas mod_rewrite en `.htaccess` dentro de wp_core_data.
 echo "5/5 Configurando enlaces permanentes (/%postname%/)..."
 wp_cli rewrite structure "/%postname%/" --hard
 wp_cli rewrite flush --hard

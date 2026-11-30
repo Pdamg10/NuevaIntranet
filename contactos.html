@@ -1,4 +1,18 @@
 <!DOCTYPE html>
+<!--
+    Vista: Panel Administrativo de Contactos y Postulaciones CV (/contactos.html)
+    Responsabilidad: Consola standalone restringida exclusivamente al rol `admin` para revisar,
+    filtrar, copiar en formatos operativos (WhatsApp/correo/texto) y gestionar los mensajes del
+    formulario de contacto comercial y las postulaciones con CV adjunto recibidas desde el portal.
+    Modo de operación: Requiere backend PHP con sesiones activas (NO opera en modo estático).
+    Dependencias principales:
+      · CSS: /assets/css/main.css?v=2026w (variables base) + estilos inline propios
+      · JS: Script inline autocontenido (NO carga /assets/js/app.js)
+      · APIs PHP:
+          /api/prensa_admin.php?action=login|logout|accounts (autenticación de sesión)
+          /api/admin_datos.php (lectura de bandejas de contactos/CV y descarga de CVs vía ?tipo=descargar_cv)
+      · Persistencia cliente: localStorage['contactos_marcar_eliminar'] (marcas locales de descarte visual)
+-->
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -11,6 +25,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Variables corporativas compartidas con cache-busting (?v=) -->
     <link rel="stylesheet" href="/assets/css/main.css?v=2026w">
     <style>
         body.admin-standalone-body {
@@ -327,12 +342,13 @@
 </head>
 <body class="admin-standalone-body login-mode">
 
-    <!-- ==================== LOGIN (Contactos y Postulaciones CV) ==================== -->
+    <!-- ==================== LOGIN (Vista visible si /api/admin_datos.php rechaza sesión) ==================== -->
     <div id="adminLoginBox">
         <div class="lg-card">
             <div class="lg-badge"><i class="fas fa-lock"></i></div>
             <h2 class="lg-title">Acceso Restringido</h2>
             <p class="lg-sub">Contactos y Postulaciones (CV) · CVG ALCASA</p>
+            <!-- Interceptado vía AJAX hacia /api/prensa_admin.php?action=login; exige rol === 'admin' -->
             <form id="formAdminDatosLogin" class="lg-form" autocomplete="off">
                 <label class="lg-label" for="admUser">Usuario</label>
                 <div class="lg-field">
@@ -352,12 +368,13 @@
             <details class="lg-accounts">
                 <summary><i class="fas fa-key"></i> Cuenta autorizada · Volver al Portal</summary>
                 <a href="/index.html" class="lg-acc-btn lg-portal"><span><i class="fas fa-arrow-left"></i> <strong>Portal Principal</strong></span><span class="nivel">Inicio</span></a>
+                <!-- Poblado dinámicamente desde /api/prensa_admin.php?action=accounts (solo rol admin) -->
                 <div id="admQuickAccountsList"></div>
             </details>
         </div>
     </div>
 
-    <!-- ==================== PANEL (Contactos Comerciales + Postulaciones de CV) ==================== -->
+    <!-- ==================== PANEL PRINCIPAL (Contactos Comerciales + Postulaciones de CV) ==================== -->
     <div id="adminMainBox" style="display: none;">
         <header class="adm-topbar">
             <div class="adm-topbar-inner">
@@ -376,6 +393,7 @@
         </header>
 
         <div class="admin-wrap">
+            <!-- Barra de pestañas: solo visible cuando permisos_vista habilita tanto contactos como postulaciones CV -->
             <div class="adm-tabs" id="adminTabsBar" style="display: none;">
                 <button type="button" class="adm-tab active" id="tabBtnContactos">
                     <i class="fas fa-envelope-open-text"></i> Contactos Comerciales (<span id="countContactos">0</span>)
@@ -385,6 +403,7 @@
                 </button>
             </div>
 
+            <!-- Filtros en memoria sobre lastData: texto libre + selector dinámico (intereses o áreas CV) -->
             <div class="adm-filters">
                 <div class="adm-search">
                     <i class="fas fa-search"></i>
@@ -396,9 +415,11 @@
                 <button type="button" class="adm-recargar" id="btnRecargarDatos"><i class="fas fa-sync-alt"></i> Recargar</button>
             </div>
 
+            <!-- Puntos de montaje de las dos bandejas; solo una permanece activa a la vez -->
             <div id="paneContactos" class="adm-grid"></div>
             <div id="paneCV" class="adm-grid" style="display: none;"></div>
 
+            <!-- Aviso de contactos marcados localmente en localStorage (no borra registros en servidor) -->
             <div class="adm-marcados" id="admMarcadosBar">
                 <span><i class="fas fa-trash-can"></i> <b id="marcadosCount">0</b> contacto(s) marcado(s) para eliminar (marca local de trabajo, igual que en la página viva)</span>
                 <button type="button" id="btnDesmarcarTodos">Desmarcar todos</button>
@@ -406,7 +427,7 @@
         </div>
     </div>
 
-    <!-- ==================== MODAL DE DETALLE ==================== -->
+    <!-- ==================== MODAL DE DETALLE (Reutilizado para contactos y postulaciones CV) ==================== -->
     <div id="admDetailModal">
         <div class="adm-modal-box">
             <div class="adm-modal-head">
@@ -419,7 +440,17 @@
     </div>
 
     <script>
+    /**
+     * Controlador del Panel Administrativo de Contactos y Postulaciones CV.
+     * Flujo principal:
+     * 1. Al arrancar llama a cargarDatos() contra /api/admin_datos.php; si no hay sesión
+     *    administrativa activa muestra #adminLoginBox.
+     * 2. El login autentica contra /api/prensa_admin.php?action=login verificando rol === 'admin'.
+     * 3. Renderiza bandejas filtrables en cliente (contactos y CVs), enlaces de descarga
+     *    autenticados (?tipo=descargar_cv) y marcas locales de descarte en localStorage.
+     */
     (function () {
+        // Catálogos sincronizados con los campos <select> de los formularios públicos del portal.
         var INTERESES_FIJOS = [
             'Cotización',
             'Fundición',
@@ -459,7 +490,8 @@
         var pillMostrados = document.getElementById('pillMostrados');
         var marcadosBar = document.getElementById('admMarcadosBar');
         var marcadosCountEl = document.getElementById('marcadosCount');
-        /* Marca local «eliminar» persistida en localStorage, igual que la página viva */
+        /* Marca local «eliminar» persistida en localStorage (clave contactos_marcar_eliminar).
+           No envía peticiones de borrado al backend; solo señala tarjetas en este navegador. */
         var marcados = (function () {
             try { return JSON.parse(localStorage.getItem('contactos_marcar_eliminar') || '{}') || {}; }
             catch (err) { return {}; }
@@ -473,6 +505,7 @@
         var modalActions = document.getElementById('admModalActions');
         var lastData = null;
 
+        /** Escapa caracteres HTML especiales para prevenir XSS al inyectar datos en tarjetas y modal. */
         function esc(s) {
             return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
                 return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -495,6 +528,7 @@
             setBodyMode('panel');
         }
 
+        /** Copia texto al portapapeles usando Clipboard API con fallback legado (execCommand) para contextos HTTP. */
         function copiarTexto(txt, aviso) {
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(txt).then(function () { alert(aviso || 'Copiado al portapapeles.'); });
@@ -509,6 +543,7 @@
             }
         }
 
+        /** Construye plantillas listas para copiar (WhatsApp, borrador de correo y volcado completo) de un contacto. */
         function textosContacto(c) {
             return {
                 wa: '*Nombre:* ' + c.nombre + '\n' +
@@ -521,6 +556,7 @@
             };
         }
 
+        /** Construye plantillas listas para copiar (WhatsApp, respuesta de RRHH y volcado completo) de una postulación CV. */
         function textosCV(p) {
             return {
                 wa: '*Nombre:* ' + p.nombre + (p.cedula ? ' (C.I: ' + p.cedula + ')' : '') + '\n' +
@@ -534,6 +570,7 @@
             };
         }
 
+        /** Puebla #admDetailModal con los datos escapados de un contacto comercial y enlaza acciones de copia. */
         function abrirModalContacto(c) {
             var t = textosContacto(c);
             modalTitle.textContent = c.nombre || 'Detalle';
@@ -558,6 +595,7 @@
             detailModal.style.display = 'flex';
         }
 
+        /** Puebla #admDetailModal para una postulación CV e incluye enlace protegido de descarga (/api/admin_datos.php). */
         function abrirModalCV(p) {
             var t = textosCV(p);
             modalTitle.textContent = p.nombre || 'Detalle';
@@ -598,6 +636,7 @@
             marcadosBar.style.display = (esContactos && n > 0) ? 'flex' : 'none';
         }
 
+        /** Reconstruye las opciones de #admFiltroInteres según la pestaña activa (intereses o áreas de CV). */
         function poblarSelectorFiltro(esCV) {
             var previo = interesSel.value;
             var base = esCV ? AREAS_CV_FIJAS : INTERESES_FIJOS;
@@ -611,6 +650,7 @@
             }
         }
 
+        /** Filtra en cliente por coincidencia exacta del selector (campoFiltro) y subcadena en campos clave. */
         function filtrarLista(list, campos, campoFiltro) {
             var q = ((searchInput && searchInput.value) || '').toLowerCase().trim();
             var fi = (interesSel.value || '').toLowerCase();
@@ -622,6 +662,11 @@
             });
         }
 
+        /**
+         * Renderiza ambas bandejas respetando data.permisos_vista, actualiza contadores del topbar
+         * y vincula los eventos de cada tarjeta (Ver, WA, Copiar y marca local Eliminar / descarga CV).
+         * Con mantenerTab=true conserva la pestaña y filtros vigentes durante búsquedas o marcado.
+         */
         function renderBandejas(data, mantenerTab) {
             lastData = data;
             mostrarPanel();
@@ -679,6 +724,7 @@
                     paneContactos.innerHTML = '<div class="c-empty">No hay mensajes de contacto que coincidan.</div>';
                 } else {
                     paneContactos.innerHTML = contactos.map(function (c) {
+                        // Clave compuesta para persistir la marca visual local en localStorage.
                         var key = (c.fecha || '') + '|' + (c.correo || '') + '|' + (c.nombre || '');
                         return '<article class="c-card' + (marcados[key] ? ' marcada' : '') + '" data-key="' + esc(key) + '">' +
                             '<div class="c-head">' +
@@ -796,6 +842,7 @@
             inp.focus();
         });
 
+        /** Consulta /api/admin_datos.php usando la cookie de sesión PHP; si falla o no hay acceso, muestra el login. */
         function cargarDatos() {
             fetch('/api/admin_datos.php')
                 .then(function (r) { return r.json(); })
@@ -809,6 +856,7 @@
                 .catch(mostrarLogin);
         }
 
+        // Autenticación contra prensa_admin.php: restringe acceso en cliente exclusivamente a rol === 'admin'.
         formLogin.addEventListener('submit', function (e) {
             e.preventDefault();
             msgEl.textContent = 'Verificando...';
@@ -849,7 +897,7 @@
             fetch('/api/prensa_admin.php?action=logout', { method: 'POST' }).then(mostrarLogin);
         });
 
-        // Cuenta exclusiva del Administrador General
+        // Precarga opcional de cuenta de acceso rápido desde el backend (solo rol admin) para entornos de prueba/intranet.
         var qList = document.getElementById('admQuickAccountsList');
         fetch('/api/prensa_admin.php?action=accounts')
             .then(function (r) { return r.json(); })
@@ -875,6 +923,7 @@
             })
             .catch(function () {});
 
+        // Arranque: verifica si existe una sesión PHP administrativa vigente.
         cargarDatos();
     })();
     </script>

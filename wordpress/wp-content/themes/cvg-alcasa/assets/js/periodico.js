@@ -1,11 +1,31 @@
 /* ==========================================================================
-   Periódico Digital CVG Alcasa — Script encolado para WordPress
-   Consume el endpoint REST del plugin (ALCASA_WP.noticiasUrl) con respaldo
-   automático en ALCASA_WP.noticiasFallbackUrl (data/noticias.json).
+   PERIÓDICO DIGITAL CVG ALCASA — CONTROLADOR AUTÓNOMO PARA WORDPRESS
+   --------------------------------------------------------------------------
+   Arquitectura en WordPress:
+   - Encolado de forma exclusiva en la plantilla `page-periodico.php` sin
+     cargar `app.js` (ver `functions.php`). Recibe directamente el objeto
+     `window.ALCASA_WP` mediante `wp_localize_script()`.
+   - Fuente primaria: endpoint REST proxy del plugin `cvg-alcasa-core`
+     (`ALCASA_WP.noticiasUrl`, p. ej. `/wp-json/alcasa/v1/noticias`), que
+     consulta el portal editorial externo (`:5001`).
+   - Respaldo automático: archivo estático `ALCASA_WP.noticiasFallbackUrl`
+     (`/alcasa-data/noticias.json`), activado si el plugin está inactivo o
+     si el servicio remoto no responde, aplicando filtros en cliente.
+
+   Responsabilidades:
+   1. Maquetación editorial de tarjetas, paginación sincronizada (superior e
+      inferior) y encabezados de fecha de edición.
+   2. Búsqueda textual y filtros por fecha exacta, mes y año (en servidor vía
+      REST o en cliente cuando opera en modo respaldo).
+   3. Lector/vista detalle estilo SPA con caché en memoria (`detalleCache`),
+      navegación por History API (`?noticia=<id>`), compartición social y
+      copia de enlace.
+   4. Modales informativos genéricos (`data-open-modal`) y navegación rápida.
    ========================================================================== */
 (function () {
     'use strict';
 
+    // Configuración localizada desde WordPress (`functions.php`); valores por defecto para fallback local
     var WP = window.ALCASA_WP || {};
     var API = WP.noticiasUrl || '';
     var FALLBACK = WP.noticiasFallbackUrl || '/alcasa-data/noticias.json';
@@ -13,12 +33,20 @@
     var MEDIA_BASE = (WP.mediaBaseUrl || '/alcasa-media').replace(/\/$/, '');
     var PERIODICO_URL = (WP.pages && WP.pages.periodico) ? WP.pages.periodico : location.pathname;
 
+    // Estado de la edición activa, filtros, caché de notas leídas y control del historial SPA
     var pagActual = 1;
     var totalPaginas = 72;
     var filtros = { q: '', fecha: '', mes: '', anio: '' };
     var detalleCache = {};
     var empujamosHistorial = false;
 
+    /**
+     * Normaliza rutas de imágenes heterogéneas provenientes tanto del JSON local
+     * como del portal externo `:5001`:
+     * - URLs absolutas (`http/https`) y `data:` se devuelven intactas.
+     * - Rutas heredadas `/assets/...` se reescriben hacia `MEDIA_BASE` de WordPress.
+     * - Rutas relativas sin prefijo conocido se resuelven contra `PORTAL` (`:5001`).
+     */
     function resolveMedia(u) {
         if (!u) return '';
         var s = String(u).trim();
@@ -28,6 +56,7 @@
         return s.charAt(0) === '/' ? (PORTAL + s) : (PORTAL + '/' + s);
     }
 
+    // Imprime la fecha editorial del día en el cabezal del periódico al iniciar el script
     (function fechas() {
         var meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
         var dias = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
@@ -40,12 +69,19 @@
         if (el2) el2.textContent = fEd;
     })();
 
+    /**
+     * Escapa caracteres críticos HTML (`&`, `<`, `>`, `"`, `'`) para interpolación segura
+     * tanto en contenido textual como en atributos HTML (protección XSS).
+     */
     function esc(s) {
         return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
         });
     }
 
+    /**
+     * Alterna entre el listado de edición (`#vistaLista`) y el lector de artículo (`#vistaNoticia`).
+     */
     function verLista(visible) {
         document.getElementById('vistaLista').style.display = visible === false ? 'none' : 'block';
         document.getElementById('vistaNoticia').style.display = visible === false ? 'block' : 'none';
@@ -61,6 +97,9 @@
         });
     }
 
+    /**
+     * Muestra avisos temporales en `#flashBox` (errores de red o confirmación al copiar enlaces).
+     */
     function flash(tipo, texto) {
         var box = document.getElementById('flashBox');
         if (!box) return;
@@ -69,6 +108,10 @@
         box.style.display = texto ? 'flex' : 'none';
     }
 
+    /**
+     * Serializa el número de página y los filtros editoriales activos como query string
+     * para el endpoint REST `/alcasa/v1/noticias`.
+     */
     function paramsFiltros(page) {
         var p = new URLSearchParams({ page: String(page || 1) });
         if (filtros.q) p.set('q', filtros.q);
@@ -78,12 +121,21 @@
         return p.toString();
     }
 
+    /**
+     * Recorta resúmenes a un máximo de caracteres respetando límites de palabra completos.
+     */
     function recortar(txt, max) {
         txt = String(txt || '');
         if (txt.length <= max) return txt;
         return txt.slice(0, max).replace(/\s+\S*$/, '') + '...';
     }
 
+    /**
+     * Genera el HTML de una tarjeta editorial de noticia.
+     * Construye enlaces canónicos hacia `?noticia=<id>` (permitiendo apertura en pestaña nueva
+     * y SEO/deep-linking), mientras el listener delegado en `#noticiasGrid` intercepta el clic
+     * para abrir la nota en modo SPA sin recargar.
+     */
     function tarjeta(n) {
         var sep = PERIODICO_URL.indexOf('?') === -1 ? '?' : '&';
         var href = PERIODICO_URL + sep + 'noticia=' + encodeURIComponent(n.id);
@@ -105,6 +157,11 @@
             '</article>';
     }
 
+    /**
+     * Renderiza la barra de paginación con una ventana deslizante de hasta 5 páginas
+     * centrada alrededor de `curr`, incluyendo extremos (1 y `total`) y elipsis.
+     * Se invoca para mantener sincronizadas `paginacionTop` y `paginacionBottom`.
+     */
     function renderPaginacion(contenedor, curr, total) {
         var c = document.getElementById(contenedor);
         if (!c) return;
@@ -142,6 +199,12 @@
         renderPaginacion('paginacionBottom', pagActual, totalPaginas);
     }
 
+    /**
+     * Replica en el navegador los filtros de búsqueda y fecha cuando la edición opera
+     * sobre el respaldo estático `noticias.json` (sin paginación de servidor).
+     * Convierte la fecha ISO (`YYYY-MM-DD`) del `<input type="date">` al formato `DD/MM/YYYY`
+     * almacenado en `n.fecha_solo`.
+     */
     function filtrarLocal(items) {
         return items.filter(function (n) {
             if (filtros.q) {
@@ -159,6 +222,10 @@
         });
     }
 
+    /**
+     * Modo degradado: descarga el JSON de respaldo (`FALLBACK`), aplica filtros localmente
+     * y muestra los resultados en una sola página (`totalPaginas = 1`).
+     */
     function cargarFallback(page) {
         return fetch(FALLBACK, { cache: 'no-store' })
             .then(function (r) { if (!r.ok) throw new Error('fallback'); return r.json(); })
@@ -175,6 +242,10 @@
             });
     }
 
+    /**
+     * Carga una página de noticias desde el endpoint REST del plugin `cvg-alcasa-core`.
+     * Ante plugin inactivo (`!API`) o fallo HTTP/red, delega transparentemente a `cargarFallback()`.
+     */
     function cargarPagina(page) {
         if (!API) {
             cargarFallback(page);
@@ -194,6 +265,15 @@
             });
     }
 
+    /**
+     * Renderiza la vista completa del artículo en `#vistaNoticia`, guarda el objeto en
+     * `detalleCache` para navegación instantánea vía `popstate` y enlaza las acciones
+     * de retorno y copiado de enlace.
+     *
+     * Nota de seguridad: todos los metadatos y atributos se escapan con `esc()` o
+     * `encodeURIComponent()`. En cambio, `d.cuerpo` se inserta como HTML enriquecido
+     * asumiendo sanitización previa en el proxy PHP (`cvg-alcasa-core`) o fuente oficial.
+     */
     function pintarDetalle(d) {
         detalleCache[String(d.id)] = d;
         var esVivo = !!d.esVivo;
@@ -242,6 +322,8 @@
         document.title = (d.titulo || 'Comunicado') + ' — Periódico Digital CVG Alcasa';
         window.scrollTo({ top: 0, behavior: 'smooth' });
 
+        // Si el detalle se abrió desde el listado en esta sesión, retrocede en el historial;
+        // si fue acceso directo por URL (?noticia=...), limpia la query y vuelve a la lista.
         document.getElementById('btnVolverDetalle').addEventListener('click', function () {
             if (empujamosHistorial && history.state && history.state.noticia) {
                 history.back();
@@ -251,6 +333,7 @@
             }
         });
 
+        // Copia al portapapeles con fallback informativo en entornos HTTP no seguros sin Clipboard API
         document.getElementById('btnCopiarEnlace').addEventListener('click', function () {
             if (navigator.clipboard && navigator.clipboard.writeText) {
                 navigator.clipboard.writeText(urlDetalle).then(function () {
@@ -264,6 +347,10 @@
         });
     }
 
+    /**
+     * Busca un comunicado por ID dentro del JSON de respaldo local cuando el endpoint
+     * REST de detalle (`?id=...`) no está disponible o falla.
+     */
     function abrirDetalleDesdeFallback(id) {
         return fetch(FALLBACK, { cache: 'no-store' })
             .then(function (r) { return r.json(); })
@@ -291,6 +378,10 @@
             });
     }
 
+    /**
+     * Obtiene el detalle completo de una noticia por ID desde la API REST (con respaldo local)
+     * y opcionalmente registra el estado en el historial del navegador (`empujar !== false`).
+     */
     function abrirDetalle(id, empujar) {
         var req = API
             ? fetch(API + (API.indexOf('?') === -1 ? '?' : '&') + 'id=' + encodeURIComponent(id))
@@ -309,6 +400,7 @@
         return req;
     }
 
+    // Sincronización con los botones Atrás/Adelante del navegador (aprovecha `detalleCache`)
     window.addEventListener('popstate', function (e) {
         var id = e.state && e.state.noticia;
         if (id && detalleCache[String(id)]) {
@@ -320,6 +412,7 @@
         }
     });
 
+    /* ---------- Modales informativos del periódico y controles de scroll rápido ---------- */
     Array.prototype.forEach.call(document.querySelectorAll('[data-open-modal]'), function (btn) {
         btn.addEventListener('click', function (e) {
             e.preventDefault();
@@ -347,6 +440,7 @@
     if (btnArriba) btnArriba.addEventListener('click', function () { window.scrollTo({ top: 0, behavior: 'smooth' }); });
     if (btnAbajo) btnAbajo.addEventListener('click', function () { window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }); });
 
+    /* ---------- Búsqueda, filtros editoriales y delegación de eventos ---------- */
     function aplicarFiltros() {
         filtros.q = (document.getElementById('txtBuscar').value || '').trim();
         filtros.fecha = document.getElementById('fecha').value || '';
@@ -375,11 +469,13 @@
     document.getElementById('txtBuscar').addEventListener('keydown', function (e) {
         if (e.key === 'Enter') { e.preventDefault(); aplicarFiltros(); }
     });
+    // Delegación de clics sobre el grid para abrir cualquier nota en el lector SPA
     document.getElementById('noticiasGrid').addEventListener('click', function (e) {
         var a = e.target.closest('.link-noticia');
         if (a) { e.preventDefault(); abrirDetalle(a.getAttribute('data-id')); }
     });
 
+    // El botón "Inicio" del periódico retorna al listado sin recargar si se está leyendo una nota
     var navInicioEl = document.getElementById('navInicio');
     if (navInicioEl) {
         navInicioEl.addEventListener('click', function (e) {
@@ -391,6 +487,7 @@
         });
     }
 
+    // Arranque: precarga la página 1 del listado y, si la URL trae `?noticia=<id>`, abre el lector directo
     var qs = new URLSearchParams(location.search);
     var urlDetalle = qs.get('noticia');
     cargarPagina(1);

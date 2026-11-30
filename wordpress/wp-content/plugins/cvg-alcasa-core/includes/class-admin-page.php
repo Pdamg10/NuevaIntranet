@@ -1,9 +1,15 @@
 <?php
 /**
- * Panel unificado en wp-admin para gestionar Contactos Comerciales, Postulaciones (CV)
- * y diagnóstico del portal (MySQL, almacenamiento privado y conectividad :5001).
+ * Panel unificado en `wp-admin` para gestionar Contactos Comerciales, Postulaciones (CV)
+ * y diagnóstico del portal (MySQL, almacenamiento privado y conectividad `:5001`).
  *
- * Protegido exclusivamente por la capacidad nativa `manage_options` + nonces de WordPress.
+ * Controles de seguridad aplicados en todo el módulo:
+ * - Solo se enganchan acciones `admin_post_*` (nunca `admin_post_nopriv_*`), exigiendo sesión
+ *   autenticada en WordPress.
+ * - Cada handler y la vista validan explícitamente `current_user_can( 'manage_options' )`.
+ * - Toda descarga, exportación y eliminación verifica un nonce contextual (`check_admin_referer`)
+ *   vinculado al ID o tipo específico de operación para mitigar CSRF.
+ * - Toda salida HTML se escapa según contexto (`esc_html`, `esc_attr`, `esc_url`).
  *
  * @package CVG_Alcasa_Core
  */
@@ -14,8 +20,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class CVG_Alcasa_Admin_Page {
 
+	/** Slug único de la página principal en `wp-admin/admin.php?page=...`. */
 	const MENU_SLUG = 'cvg-alcasa-bandejas';
 
+	/**
+	 * Registra el menú administrativo y los endpoints autenticados de `admin-post.php`.
+	 * Se invoca únicamente cuando `is_admin()` es verdadero desde `cvg_alcasa_core_boot()`.
+	 */
 	public static function register(): void {
 		add_action( 'admin_menu', array( __CLASS__, 'add_menu' ) );
 		add_action( 'admin_post_cvg_alcasa_download_cv', array( __CLASS__, 'handle_download_cv' ) );
@@ -23,6 +34,9 @@ class CVG_Alcasa_Admin_Page {
 		add_action( 'admin_post_cvg_alcasa_delete_item', array( __CLASS__, 'handle_delete_item' ) );
 	}
 
+	/**
+	 * Añade el ítem de nivel superior "CVG Alcasa" al menú lateral de `wp-admin` (posición 26, tras Comentarios).
+	 */
 	public static function add_menu(): void {
 		add_menu_page(
 			'CVG Alcasa — Bandejas',
@@ -37,6 +51,13 @@ class CVG_Alcasa_Admin_Page {
 
 	/**
 	 * Descarga segura de CV únicamente para administradores autenticados.
+	 *
+	 * Flujo de seguridad:
+	 * 1. Verifica capacidad `manage_options` y nonce específico `cvg_alcasa_dl_cv_{id}`.
+	 * 2. Busca la postulación en MySQL y resuelve la ruta física con `resolve_safe_path()`
+	 *    (bloquea path traversal, symlinks fuera del directorio y nombres manipulados).
+	 * 3. Fuerza descarga (`Content-Disposition: attachment`) con `nocache_headers()` y
+	 *    `X-Content-Type-Options: nosniff` para evitar ejecución/renderizado inline en el navegador.
 	 */
 	public static function handle_download_cv(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
@@ -56,6 +77,7 @@ class CVG_Alcasa_Admin_Page {
 			wp_die( esc_html__( 'Archivo CV no disponible en el almacenamiento privado.', 'cvg-alcasa-core' ), 404 );
 		}
 
+		// Sanitiza el nombre sugerido de descarga para evitar inyección de cabeceras HTTP o comillas.
 		$download_name = sanitize_file_name( (string) ( $row['archivo_original'] ?: $row['archivo'] ) );
 		$ext           = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
 		$mime_map      = array(
@@ -76,7 +98,12 @@ class CVG_Alcasa_Admin_Page {
 	}
 
 	/**
-	 * Exportación CSV segura (con protección anti-formula injection =+-@).
+	 * Exportación CSV segura (con protección anti-formula injection `= + - @` vía `cvg_alcasa_core_csv_safe()`).
+	 *
+	 * - Protegida por `manage_options` y nonce específico `cvg_alcasa_export_{tipo}`.
+	 * - Emite BOM UTF-8 (`\xEF\xBB\xBF`) al inicio del stream para que Microsoft Excel reconozca
+	 *   tildes y caracteres en español sin corrupción de codificación.
+	 * - Exporta hasta los 1000 registros más recientes de la bandeja solicitada.
 	 */
 	public static function handle_export_csv(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
@@ -91,6 +118,7 @@ class CVG_Alcasa_Admin_Page {
 		header( 'Content-Disposition: attachment; filename="cvg-alcasa-' . $tipo . '-' . gmdate( 'Ymd' ) . '.csv"' );
 
 		$out = fopen( 'php://output', 'wb' );
+		// BOM UTF-8 para apertura directa con tildes en Excel.
 		fwrite( $out, "\xEF\xBB\xBF" );
 
 		if ( 'postulaciones' === $tipo ) {
@@ -135,7 +163,10 @@ class CVG_Alcasa_Admin_Page {
 	}
 
 	/**
-	 * Eliminación autenticada de registro individual.
+	 * Eliminación autenticada de registro individual (y de su archivo CV en disco si es postulación).
+	 *
+	 * Verifica `manage_options` y nonce contextual `cvg_alcasa_del_{tipo}_{id}`, ejecuta el borrado
+	 * y redirige con `wp_safe_redirect()` (previene Open Redirect) hacia la pestaña de origen.
 	 */
 	public static function handle_delete_item(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
@@ -165,6 +196,15 @@ class CVG_Alcasa_Admin_Page {
 		exit;
 	}
 
+	/**
+	 * Renderiza la pantalla con 3 pestañas (`contactos`, `postulaciones`, `sistema`).
+	 *
+	 * Seguridad en capa de vista:
+	 * - Revalida `current_user_can( 'manage_options' )` como defensa en profundidad.
+	 * - Sanitiza parámetros GET (`tab` vía `sanitize_key`, búsqueda `s` vía `sanitize_text_field`).
+	 * - Genera URLs firmadas con `wp_nonce_url()` por cada acción (exportar, descargar CV, eliminar).
+	 * - Escapa toda interpolación dinámica con `esc_html`, `esc_attr` y `esc_url` contra XSS almacenado.
+	 */
 	public static function render_page(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
@@ -196,6 +236,7 @@ class CVG_Alcasa_Admin_Page {
 
 			<?php if ( 'sistema' === $tab ) : ?>
 				<?php
+				// Diagnóstico bajo demanda: solo prueba conectividad HTTP hacia :5001 al abrir esta pestaña.
 				$storage = CVG_Alcasa_CV_Storage::health_status();
 				$news    = CVG_Alcasa_News_Proxy::check_connectivity();
 				?>
@@ -260,6 +301,7 @@ class CVG_Alcasa_Admin_Page {
 						<?php else : ?>
 							<?php foreach ( $rows as $r ) : ?>
 								<?php
+								// Nonces únicos por registro para aislar cada descarga de CV y cada borrado.
 								$dl_url  = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_download_cv&id=' . (int) $r['id'] ), 'cvg_alcasa_dl_cv_' . (int) $r['id'] );
 								$del_url = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_delete_item&tipo=postulaciones&id=' . (int) $r['id'] ), 'cvg_alcasa_del_postulaciones_' . (int) $r['id'] );
 								?>
@@ -309,6 +351,7 @@ class CVG_Alcasa_Admin_Page {
 						<?php else : ?>
 							<?php foreach ( $rows as $r ) : ?>
 								<?php
+								// Nonce individual por ID de contacto para autorizar la eliminación.
 								$del_url = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_delete_item&tipo=contactos&id=' . (int) $r['id'] ), 'cvg_alcasa_del_contactos_' . (int) $r['id'] );
 								?>
 								<tr>

@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """
-Genera data/cumpleaneros.json y assets/img/cumpleaneros/*.jpg a partir de DATA.csv y las fotos BMP.
+Pipeline offline de generación del directorio de cumpleañeros de CVG Alcasa.
+
+Transforma insumos internos de RRHH (`DATA.csv` + directorios de fotos BMP provenientes de Adabas)
+en dos salidas consumidas por `sitio/Empresa/CA/index.html`:
+  - `data/cumpleaneros.json`: catálogo ordenado por mes/día/nombre (NO versionado en git por contener
+    datos personales de la nómina).
+  - `assets/img/cumpleaneros/<ficha>.jpg`: retratos recortados en formato cuadrado 1:1 y comprimidos
+    como JPEG progresivo.
 
 Uso (desde la raíz del repo; requiere Pillow: pip install pillow):
     python tools/generar_cumpleaneros.py --csv RUTA/DATA.csv \
         --fotos RUTA/FotosAdabas RUTA/FotosAdabas/FotoBmp2
 
---fotos admite varias carpetas: para cada ficha se usa la primera que tenga su foto
-(poner primero la de mayor resolución). Si ya existe el JSON, se conservan sus
-campos "titulo" y "mensaje".
-
-DATA.csv (windows-1252, separado por ;): FICHA;NOMBRES;APELLIDOS;AÑO NAC;MES NAC;DIA NAC;DPTO.;GCIA
-El año de nacimiento NO se copia al JSON (solo se publican día y mes).
+Decisiones clave:
+- `--fotos` admite varias carpetas en orden de prioridad: para cada ficha se usa la primera carpeta
+  que contenga `<ficha>.bmp` (colocar primero la fuente de mayor resolución).
+- Si `data/cumpleaneros.json` ya existe, se preservan sus campos editoriales `"titulo"` y `"mensaje"`.
+- Privacidad: `DATA.csv` (codificación windows-1252, separado por `;`, columnas
+  `FICHA;NOMBRES;APELLIDOS;AÑO NAC;MES NAC;DIA NAC;DPTO.;GCIA`) incluye año de nacimiento, pero este
+  se descarta deliberadamente y NO se exporta al JSON (solo se publican día y mes).
 """
 import argparse, json, os, sys
 from PIL import Image
@@ -21,9 +29,15 @@ MENSAJE = ("En tu día especial, te deseamos lo mejor. Tu positividad y compromi
            "trabajar contigo sea un placer. ¡Por otro año de grandes logros juntos!")
 
 def limpiar(s):
+    """Colapsa espacios múltiples, tabs y saltos de línea en un solo espacio."""
     return " ".join(s.split())
 
 def leer_csv(ruta):
+    """Lee y valida el padrón `DATA.csv` (cp1252, separador `;`), excluyendo el año de nacimiento.
+
+    Omite cabeceras multilínea y registros sin ficha numérica; contabiliza aparte las filas con
+    mes o día fuera de rango (1..12 y 1..31) para reporte al final del pipeline.
+    """
     texto = open(ruta, "rb").read().decode("cp1252")
     filas, omitidas = [], 0
     for linea in texto.splitlines():
@@ -37,28 +51,36 @@ def leer_csv(ruta):
         except ValueError:
             omitidas += 1
             continue
+        # Se omite p[3] (AÑO NAC) por privacidad; solo se conservan día y mes.
         filas.append({"ficha": p[0].strip(), "nombre": limpiar(p[1] + " " + p[2]),
                       "departamento": limpiar(p[6]), "gerencia": limpiar(p[7]),
                       "dia": dia, "mes": mes})
     return filas, omitidas
 
 def cuadrada(im):
+    """Recorta la imagen de forma centrada a un cuadrado 1:1 usando el lado menor (`min(w, h)`).
+
+    Garantiza relación de aspecto uniforme en las tarjetas y en el modal de felicitación sin deformar.
+    """
     w, h = im.size
     lado = min(w, h)
     x, y = (w - lado) // 2, (h - lado) // 2
     return im.crop((x, y, x + lado, y + lado))
 
 def parece_placeholder(im):
-    """BMP «vacía» (ampliada con una X dibujada, típica del respaldo FotoBmp2).
+    """Detecta imágenes BMP «vacías» (fondo blanco con una X dibujada, típicas del respaldo FotoBmp2).
 
-    Una foto real siempre es más oscura que eso (mínimo observado ~22 %);
-    los BMP con solo la X quedan por debajo del 8 %."""
+    Heurística de luminancia en escala de grises: una fotografía real tiene al menos ~22 % de píxeles
+    oscuros (valor < 150), mientras que los BMP placeholder quedan por debajo del 8 %. El umbral de
+    15 % separa ambos casos para descartar placeholders y dejar que el frontend muestre la silueta.
+    """
     gris = im.convert("L")
     px = list(gris.getdata())
     oscuras = sum(1 for v in px if v < 150)
     return oscuras / len(px) < 0.15
 
 def main():
+    """Orquesta el pipeline completo: lectura de CSV, conversión de fotos BMP->JPG y escritura del JSON."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", required=True)
     ap.add_argument("--fotos", nargs="+", required=True)
@@ -68,6 +90,7 @@ def main():
 
     filas, omitidas = leer_csv(a.csv)
     titulo, mensaje = TITULO, MENSAJE
+    # Conserva personalizaciones previas de título/mensaje si ya existía un JSON generado.
     if os.path.exists(a.json):
         previo = json.load(open(a.json, encoding="utf-8"))
         titulo, mensaje = previo.get("titulo", titulo), previo.get("mensaje", mensaje)
@@ -82,13 +105,16 @@ def main():
                     rgb = cuadrada(im.convert("RGB"))
                     if parece_placeholder(rgb):
                         break  # BMP con solo la X dibujada: no hay foto real; se usará silueta
+                    # Guarda como JPEG progresivo (calidad 82) para minimizar peso en intranet.
                     rgb.save(os.path.join(a.salida_fotos, f["ficha"] + ".jpg"),
                              "JPEG", quality=82, optimize=True, progressive=True)
                 con_foto += 1
                 break
 
+    # Orden determinista por calendario anual (mes, día) y alfabéticamente por nombre.
     filas.sort(key=lambda f: (f["mes"], f["dia"], f["nombre"]))
     os.makedirs(os.path.dirname(a.json) or ".", exist_ok=True)
+    # Serialización manual con un objeto por línea para facilitar inspección/diff sin inflar el archivo.
     with open(a.json, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("{\n")
         fh.write('  "titulo": %s,\n' % json.dumps(titulo, ensure_ascii=False))

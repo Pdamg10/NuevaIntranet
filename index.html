@@ -1,4 +1,19 @@
 <!doctype html>
+<!--
+    Vista: Portada Principal del Portal Oficial e Intranet de CVG Alcasa (/index.html)
+    Responsabilidad: Punto de entrada institucional con banner hero, sección Empresa con pestañas
+    y mascota fija, vitrina destacada de productos, Sala de Prensa (Top 10), postulación de CV,
+    testimonios, galería audiovisual + carrusel Coverflow, banda OAC, contacto comercial y footer.
+    Modo de operación: Híbrido.
+      · Estático: Hero, Empresa, Catálogo destacado, FAQ, Galería/Coverflow (desde /data/contenido.json)
+        y noticias de respaldo (/data/noticias.json).
+      · Requiere PHP: Noticias en vivo (/api/noticias.php), envío de CV (/api/cv.php) y formulario de
+        contacto/cotización (/api/contacto.php).
+    Dependencias principales:
+      · CSS: /assets/css/main.css?v=2026z5, Google Fonts (Inter) y Font Awesome 6.4
+      · JS: /assets/js/app.js?v=2026z6 (controla slider, pestañas, modales, noticias, coverflow y AJAX)
+      · Datos/API: /data/contenido.json, /data/noticias.json, /api/noticias.php, /api/cv.php, /api/contacto.php
+-->
 <html lang="es">
     <head>
         <meta charset="UTF-8" />
@@ -19,11 +34,18 @@
             rel="stylesheet"
         />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+        <!-- Hoja de estilos principal con cache-busting (?v=) -->
         <link rel="stylesheet" href="/assets/css/main.css?v=2026z5" />
     </head>
     <body id="inicio">
         <!-- =========================================
-         HEADER CORPORATIVO (Con logos siempre visibles)
+         HEADER CORPORATIVO ESTÁTICO (Con logos siempre visibles)
+         ADVERTENCIA DE SINCRONIZACIÓN: A diferencia de productos.html, galeria.html, prensa.html y
+         sitio/Empresa/CA/index.html (donde #site-header está vacío), index.html incrusta el header
+         estáticamente para evitar parpadeo en la carga inicial. Cualquier cambio de enlaces, menús
+         o logos aquí DEBE replicarse en la plantilla de header de /assets/js/app.js.
+         · translate="no" evita que el traductor altere la etiqueta institucional y el selector #alcoa-lang-select.
+         · Los enlaces con data-tab-target activan directamente la pestaña correspondiente en #empresa.
          ========================================= -->
         <div id="site-header">
             <div class="alcoa-langbar" translate="no">
@@ -253,6 +275,8 @@
 
         <!-- =========================================
          1. BANNER ROTATIVO (ESTILO OFICIAL ALCASA.COM.VE)
+         app.js controla el autoplay, los controles (#heroPrevBtn, #heroNextBtn), los indicadores
+         (#sliderIndicators) y actualiza #heroContent + el filtro data-cat según la diapositiva activa.
          ========================================= -->
         <section class="alcoa-hero" aria-label="Banner Principal">
             <div class="hero-slider" id="heroSlider">
@@ -299,7 +323,10 @@
          CONTENIDO PRINCIPAL INTEGRADO (SIN POPUPS)
          ========================================= -->
         <main class="content-wrapper">
-            <!-- 2. SECCIÓN: MÁS QUE UNA SIMPLE EMPRESA (TABS Y MASCOTA INTEGRADA) -->
+            <!-- 2. SECCIÓN: MÁS QUE UNA SIMPLE EMPRESA (TABS Y MASCOTA FIJA)
+                 Las clases .fold-reveal y .blur-text (data-delay/direction/animate-by) disparan animaciones
+                 observadas por app.js. Los botones .empresa-tab-btn alternan los paneles #tab-* por data-tab;
+                 los nodos #empresa-txt, #mision y #vision pueden ser hidratados desde /data/contenido.json. -->
             <section class="empresa-section fold-reveal" id="empresa">
                 <div class="section-header">
                     <h2 class="blur-text" data-delay="150" data-direction="top" data-animate-by="words">
@@ -465,7 +492,7 @@
                         </div>
                     </div>
 
-                    <!-- Mascota institucional siempre visible a la derecha de las 4 pestañas -->
+                    <!-- Columna lateral fija: la mascota institucional permanece visible fuera de .empresa-tabs-content al cambiar entre las 4 pestañas -->
                     <aside class="welcome-mascot" aria-label="Mascota Institucional CVG Alcasa">
                         <img
                             src="/assets/img/mascota-alcasa.png"
@@ -490,7 +517,9 @@
                     </p>
                 </div>
 
-                <!-- VITRINA PRINCIPAL: SOLO 2 PRODUCTOS A LA VISTA (CILINDROS TOCHOS Y ROLLO DE ALUMINIO LISO O STUCCO) -->
+                <!-- VITRINA PRINCIPAL: 2 PRODUCTOS DESTACADOS ESTÁTICOS (CILINDROS TOCHOS Y ROLLO LISO/STUCCO)
+                     · data-product-index ("0" y "28") debe coincidir con el índice en /data/contenido.json para abrir la ficha correcta.
+                     · .btn-catalog-cotizar lee data-producto, desplaza hacia #contacto-directo y preselecciona #contacto-interes. -->
                 <div class="home-featured-products-grid" id="productosGlowingContainer">
                     <!-- Producto Destacado 1: Cilindros Tochos (#01 del Catálogo) -->
                     <article class="product-showcase-card" data-category="Fundición">
@@ -594,7 +623,9 @@
                     </article>
                 </div>
 
-                <!-- VENTANA FLOTANTE (MODAL) DE FICHA TÉCNICA DETALLADA -->
+                <!-- VENTANA FLOTANTE (MODAL) DE FICHA TÉCNICA DETALLADA
+                     Comparte exactamente los mismos IDs (#productFichaPanel, #ficha*, #fichaTablaCodigosWrap)
+                     con productos.html para reutilizar el mismo controlador modal en /assets/js/app.js. -->
                 <div
                     class="ficha-modal-backdrop"
                     id="productFichaPanel"
@@ -789,7 +820,7 @@
                     >
                 </div>
 
-                <!-- ACORDEÓN DE PREGUNTAS FRECUENTES (FAQ) -->
+                <!-- ACORDEÓN DE PREGUNTAS FRECUENTES (FAQ): app.js alterna la clase .open al pulsar .faq-question -->
                 <div class="faq-box" id="faq">
                     <div class="faq-box-header">
                         <h3 class="blur-text" data-delay="150" data-direction="top" data-animate-by="words">
@@ -842,7 +873,10 @@
             </section>
 
             <!-- =========================================
-             4. SECCIÓN: PULSO INDUSTRIAL CVG ALCASA (TOP 10 NOTICIAS CON MINIATURA, DESCRIPCIÓN, FECHA Y HORA)
+             4. SECCIÓN: PULSO INDUSTRIAL CVG ALCASA (TOP 10 NOTICIAS)
+             app.js consulta /api/noticias.php (fallback /data/noticias.json) y monta las tarjetas en
+             #prensaNoticiasGrid respetando data-max="10". Si ambos fallan, activa #prensaIframeFallback
+             asignando src desde data-src="/minimal.html". #noticiaDetailPanel sirve la vista previa modal.
              ========================================= -->
             <section id="prensa" class="fold-reveal">
                 <div class="section-header">
@@ -936,12 +970,12 @@
                     </div>
                 </div>
 
-                <!-- Contenedor dinámico donde se renderizan las 10 noticias más importantes (1 Destacada + 9 en Grilla 3x3) -->
+                <!-- Punto de montaje dinámico de noticias: app.js inyecta aquí 1 destacada + 9 tarjetas según data-max="10" -->
                 <div id="prensaNoticiasContainer">
                     <div class="prensa-layout-wrapper" id="prensaNoticiasGrid" data-max="10"></div>
                 </div>
 
-                <!-- Contenedor de iframe de respaldo si la API no responde -->
+                <!-- Contenedor de respaldo diferido: data-src evita cargar /minimal.html salvo fallo de API y JSON -->
                 <div class="prensa-iframe-fallback" id="prensaIframeFallback">
                     <iframe
                         data-src="/minimal.html"
@@ -976,7 +1010,12 @@
             </section>
 
             <!-- =========================================
-             5. SECCIÓN: OPORTUNIDADES LABORALES (POSTULACIÓN DE CV CON /api/cv.php -> /contactos.html)
+             5. SECCIÓN: OPORTUNIDADES LABORALES (POSTULACIÓN DE CV -> /api/cv.php -> /contactos.html)
+             · #empleo actúa como ancla alias histórica para enlaces internos/externos.
+             · #formPostulacionCV se intercepta vía fetch (FormData multipart) en app.js; las opciones
+               de #cv-area están sincronizadas con AREAS_CV_FIJAS en contactos.html.
+             · #cvDropzone gestiona drag-and-drop y previsualización del archivo (PDF/DOC/DOCX, máx. 10 MB);
+               #cvMensaje (role="status") informa el resultado accesible del envío.
              ========================================= -->
             <section class="oportunidades-section fold-reveal" id="oportunidades">
                 <div id="empleo"></div>
@@ -1222,7 +1261,11 @@
             </section>
 
             <!-- =========================================
-             7. GALERÍA DE VIDEOS Y PROCESOS (ESTILO SALA DE PRENSA CON MINIATURA GIF)
+             7. GALERÍA DE VIDEOS Y PROCESOS + CARRUSEL COVERFLOW
+             · Lista superior (#galeriaPrensaStyleList): 4 videos estáticos con metadatos data-video-*
+               que app.js lee al pulsar .btn-ver-video para abrir #videoPlayerPanel.
+             · Bloque inferior (#homeGaleriaCoverflow): pista #homeGaleriaTrack poblada desde
+               /data/contenido.json por app.js, enlazada al lightbox #galeriaLightboxModal (zoom 1:1).
              ========================================= -->
             <section id="galeria" class="fold-reveal">
                 <div class="galeria-dashboard-header is-main">
@@ -1547,6 +1590,7 @@
                                 </svg>
                             </button>
 
+                            <!-- Punto de montaje dinámico del carrusel: app.js inyecta aquí las tarjetas fotográficas desde /data/contenido.json -->
                             <div class="galeria-coverflow-track" id="homeGaleriaTrack"></div>
 
                             <button
@@ -1774,7 +1818,10 @@
         </section>
 
         <!-- =========================================
-         9. CONTÁCTANOS DIRECTAMENTE (/api/contacto.php) — BANDA CLARA DEDICADA
+         9. CONTÁCTANOS DIRECTAMENTE (/api/contacto.php) : BANDA CLARA DEDICADA
+         app.js intercepta #formContacto por AJAX hacia /api/contacto.php (visible luego en /contactos.html),
+         deshabilita #btnContactoEnviar durante el envío y reporta el resultado en #contactoMensaje (role="status").
+         Los botones .btn-catalog-cotizar preseleccionan #contacto-interes automáticamente.
          ========================================= -->
         <section id="contacto-directo" class="contacto-band-section" aria-labelledby="contactoDirectoTitulo">
             <div class="container">
@@ -1959,7 +2006,10 @@
         </section>
 
         <!-- =========================================
-         10. FOOTER INSTITUCIONAL
+         10. FOOTER INSTITUCIONAL ESTÁTICO
+         Nota de sincronización: index.html mantiene su footer estático (al igual que productos.html);
+         si se actualizan teléfonos, correos, redes o enlaces, reflejar también en /assets/js/app.js
+         para mantener consistencia con galeria.html, prensa.html y sitio/Empresa/CA/index.html.
          ========================================= -->
         <footer id="contacto">
             <div class="container">
@@ -2100,6 +2150,7 @@
             </div>
         </footer>
 
+        <!-- Script principal del portal con cache-busting (?v=) -->
         <script src="/assets/js/app.js?v=2026z6"></script>
     </body>
 </html>

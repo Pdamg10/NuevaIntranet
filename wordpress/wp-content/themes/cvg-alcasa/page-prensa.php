@@ -4,6 +4,26 @@
  *
  * Consulta pública de noticias oficiales "Pulso Industrial CVG Alcasa".
  *
+ * Jerarquía WP y equivalencia:
+ * - Plantilla dedicada (`page-prensa.php`); al estar asignada en wp-admin,
+ *   `cvg_alcasa_body_id()` emite `id="pagina-prensa"` para que `app.js` cargue
+ *   el listado paginado completo de noticias.
+ * - Equivale a `prensa.html` del portal raíz estático.
+ *
+ * Flujo de datos y respaldos gestionados por `app.js`:
+ * 1. Fuente primaria: `ALCASA_WP.noticiasUrl` (`/wp-json/alcasa/v1/noticias`
+ *    servido por `cvg-alcasa-core` con sincronización/caché de noticias).
+ * 2. Respaldo JSON: `ALCASA_WP.noticiasFallbackUrl` (`/alcasa-data/noticias.json`).
+ * 3. Último recurso: si ambas fuentes fallan, `app.js` carga el `<iframe>` diferido
+ *    `#prensaIframeFallback` (`data-src` hacia la página WP `periodico`).
+ *
+ * Contenedores DOM clave:
+ * - `#prensaApiCounter`: estado de sincronización y conteo de noticias.
+ * - `#noticias` (`data-max="10"`, `data-paginated="true"`), `#prensaPaginationBar`
+ *   y botón `#mas`: grilla paginada y archivo adicional.
+ * - `#noticiaDetailPanel`: modal de vista previa rápida con enlace externo hacia
+ *   `cvg_alcasa_news_portal_url()` (configurable vía `ALCASA_NEWS_URL`).
+ *
  * @package CVG_Alcasa
  */
 
@@ -11,6 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// URLs portables para enlace externo de comunicados y respaldo del Periódico Digital.
 $news_portal_url = cvg_alcasa_news_portal_url();
 $periodico_url   = cvg_alcasa_page_url( 'periodico' );
 get_header();
@@ -89,6 +110,7 @@ get_header();
 				</div>
 			</div>
 
+			<?php // Listado paginado poblado por app.js desde ALCASA_WP.noticiasUrl con respaldo noticiasFallbackUrl. ?>
 			<div class="prensa-layout-wrapper" id="noticias" data-max="10" data-paginated="true"></div>
 			<div class="prensa-pagination-bar" id="prensaPaginationBar" style="display: none;"></div>
 
@@ -101,6 +123,7 @@ get_header();
 				</a>
 			</div>
 
+			<?php // Respaldo diferido: app.js copia data-src a src solo si fallan la API REST y noticias.json. ?>
 			<div class="prensa-iframe-fallback" id="prensaIframeFallback">
 				<iframe data-src="<?php echo esc_url( $periodico_url ); ?>" id="prensaIframeEl" title="Periódico Digital de CVG Alcasa"></iframe>
 			</div>

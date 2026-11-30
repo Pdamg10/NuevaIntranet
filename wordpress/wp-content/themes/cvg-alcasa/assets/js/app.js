@@ -1,24 +1,44 @@
 /* ==========================================================================
    CVG ALUMINIO DEL CARONÍ, S.A. (CVG ALCASA) — MOTOR PRINCIPAL DEL PORTAL (v2)
-   Integra:
-   - Configuración desacoplada (CFG: contenido.json y endpoints PHP en /api/)
-   - Header Corporativo 3 Zonas (Auto-hide al deslizar) + Selector Multi-idioma + WhatsApp Flotante
-   - Animaciones BlurText y Fold-Reveal (IntersectionObserver)
-   - Slider Plano del Hero con soporte táctil y autoplay
-   - Sistema de Pestañas en Sección Empresa
-   - Catálogo Interactivo de Productos 2025 + Filtros + Ficha Técnica Inline + Cotizador
-   - Acordeón de Preguntas Frecuentes (FAQ)
-   - Pulso Industrial CVG Alcasa (Top 10 Noticias con Miniatura, Título, Descripción, Fecha y Hora)
-   - Oportunidades Laborales y Carga Real de CV (/api/cv.php)
-   - Galería de Procesos con Visor de Video Inline
-   - Formulario de Contacto (/api/contacto.php)
+   VERSIÓN ADAPTADA AL TEMA WORDPRESS (`cvg-alcasa`)
+   --------------------------------------------------------------------------
+   Integración con WordPress (`wp_localize_script` en `functions.php`):
+   - A diferencia del `app.js` de la raíz estática (que apunta directamente a
+     `/api/*.php` y `/data/*.json`), esta versión consume el objeto global
+     `window.ALCASA_WP` inyectado por `cvg_alcasa_frontend_config()`:
+       * `isWordPress` / `pluginActive`: conmuta endpoints entre la REST API
+         del plugin `cvg-alcasa-core` (`/wp-json/alcasa/v1/*`) y el modo legado.
+       * `mediaBaseUrl`: base para reescribir dinámicamente rutas `/assets/...`
+         hacia `/alcasa-media` (volumen Docker) o almacenamiento externo (Azure).
+       * `nonce`: token `wp_rest` enviado como cabecera `X-WP-Nonce` en POSTs
+         de Contacto y Postulación de CV (protección CSRF en WordPress).
+       * `homeUrl` y `pages`: permalinks reales de páginas WP para enlaces,
+         detección de home y respaldo iframe del Periódico Digital.
+   - En plantillas WP (`header.php` y `footer.php`), `<header>` y `<footer>`
+     ya vienen pre-renderizados por PHP; `renderHeader()`/`renderFooter()` lo
+     detectan y solo enlazan interactividad sin reescribir el marcado.
+
+   Módulos internos (inicializados de forma idempotente desde `boot()`):
+   1. BlurText y Fold-Reveal (IntersectionObserver)
+   2. Traductor global multi-idioma (Google Translate vía cookie `googtrans`)
+   3. Desplazamiento suave determinístico con cancelación al scroll manual
+   4. Header corporativo auto-hide + drawer móvil + Footer institucional
+   5. Hero Slider, pestañas Empresa, Catálogo de 33 productos (modal en `body`),
+      FAQ, Visor de Videos y Galería (Lightbox con zoom 1:1 + Coverflow 3D)
+   6. Pulso Industrial / Noticias (REST proxy WP → JSON respaldo → iframe)
+   7. Formularios de Contacto y Postulación de CV hacia `cvg-alcasa-core`
    ========================================================================== */
 (function () {
     'use strict';
 
+    // Payload localizado desde `functions.php` (`wp_localize_script`). Vacío fuera de WP.
     var WP = window.ALCASA_WP || {};
     var MEDIA_BASE = (WP.mediaBaseUrl || '/assets').replace(/\/$/, '');
 
+    /**
+     * Reescribe cualquier ruta relativa con prefijo legado `/assets/` hacia `MEDIA_BASE`
+     * para desacoplar los JSON de contenido respecto a la ubicación física de medios en WP.
+     */
     function resolveMediaUrl(u) {
         if (!u || typeof u !== 'string') return u;
         var s = u.trim();
@@ -28,6 +48,10 @@
         return s;
     }
 
+    /**
+     * Recorre recursivamente el JSON recibido por `getJSON()` (objetos, arreglos y strings)
+     * para reescribir todas las URLs de medios `/assets/...` en un solo paso centralizado.
+     */
     function rewriteMediaDeep(val) {
         if (typeof val === 'string') return resolveMediaUrl(val);
         if (Array.isArray(val)) return val.map(rewriteMediaDeep);
@@ -41,10 +65,16 @@
         return val;
     }
 
+    /**
+     * Devuelve la cabecera CSRF `X-WP-Nonce` requerida por la REST API de WordPress
+     * en solicitudes autenticadas o de escritura (Contacto y CV).
+     */
     function wpHeaders() {
         return WP.nonce ? { 'X-WP-Nonce': WP.nonce } : {};
     }
 
+    // Mapa unificado de endpoints: bajo WordPress evita caer en `/api/*.php` inexistentes
+    // dejando el endpoint vacío si el plugin `cvg-alcasa-core` no está activo.
     var CFG = Object.assign({
         contenido: WP.contenidoUrl || '/data/contenido.json',
         noticias:  WP.isWordPress ? (WP.noticiasUrl || '') : '/api/noticias.php',
@@ -54,6 +84,7 @@
     }, window.ALCASA_CFG || {});
 
     var PH = resolveMediaUrl('/assets/img/placeholder.svg');
+    // Caché global en memoria del JSON principal (`contenido.json` / REST `/contenido`)
     var C = {};
 
     function $(s, r) {
@@ -62,17 +93,29 @@
     function $$(s, r) {
         return Array.prototype.slice.call((r || document).querySelectorAll(s));
     }
+    /**
+     * Escapa texto arbitrario usando el motor DOM del navegador (`textContent` → `innerHTML`)
+     * para mitigar inyección XSS al construir plantillas HTML con datos externos.
+     */
     function esc(s) {
         var d = document.createElement('div');
         d.textContent = s == null ? '' : String(s);
         return d.innerHTML;
     }
+    /**
+     * Decodifica secuencias literales `\uXXXX` que puedan llegar doblemente escapadas
+     * desde fuentes externas o scraping del portal de noticias.
+     */
     function decodificarUnicode(txt) {
         if (!txt) return '';
         return String(txt).replace(/\\u([\dA-Fa-f]{4})/g, function (_, hex) {
             return String.fromCharCode(parseInt(hex, 16));
         });
     }
+    /**
+     * Estandariza la nomenclatura institucional garantizando el prefijo "CVG" antes de
+     * "Alcasa" / "Aluminio del Caroní, S.A." mediante lookbehinds negativos sin duplicarlo.
+     */
     function normalizarCVG(txt) {
         if (!txt) return '';
         var s = String(txt);
@@ -82,6 +125,11 @@
         s = s.replace(/\bCVG\s+CVG\s+/gi, 'CVG ');
         return s;
     }
+    /**
+     * Descarga y parsea JSON sin caché HTTP. Rechaza explícitamente si el servidor
+     * devolvió código PHP sin interpretar (caso típico en servidores estáticos locales)
+     * y reescribe recursivamente todas las rutas de medios del resultado.
+     */
     function getJSON(u) {
         if (!u) return Promise.reject(new Error('Endpoint no configurado'));
         return fetch(u, { cache: 'no-store' }).then(function (r) {
@@ -96,6 +144,11 @@
     /* ======================================================================
        1. ANIMACIÓN BLURTEXT (FADE-UP LIMPIO)
        ====================================================================== */
+    /**
+     * Revela textos marcados con `[data-blur-text]` o `.blur-text` al entrar en viewport.
+     * En modo `immediate`, encadena dos `requestAnimationFrame` para garantizar que el
+     * navegador pinte el estado inicial antes de activar la transición CSS.
+     */
     var BlurText = (function () {
         function animateElement(el, options) {
             if (!el) return;
@@ -158,6 +211,11 @@
     /* ======================================================================
        2. TRADUCTOR GLOBAL MULTI-IDIOMA (GOOGLE TRANSLATE)
        ====================================================================== */
+    /**
+     * Integra Google Translate de forma oculta sincronizado con `#alcoa-lang-select`.
+     * Persiste la preferencia en la cookie `googtrans` (con y sin `domain` para cubrir
+     * subdominios y localhost) y hace polling hasta 5s esperando el `<select>` interno de Google.
+     */
     (function initTranslator() {
         var DEFAULT_LANG = 'es';
         var SUPPORTED = ['es', 'en', 'pt', 'fr', 'de', 'it', 'ar', 'zh-CN', 'ja'];
@@ -177,6 +235,7 @@
         }
 
         function aplicarIdiomaEnVivo(lang) {
+            // Volver al idioma original requiere limpiar cookie y recargar para restaurar el DOM intacto
             if (lang === DEFAULT_LANG) {
                 clearLangCookie();
                 window.location.reload();
@@ -231,6 +290,10 @@
 
     /* ======================================================================
        3. DESPLAZAMIENTO SUAVE DETERMINÍSTICO
+       ----------------------------------------------------------------------
+       Reemplaza el scroll nativo por una animación controlada con rAF (easing
+       cúbico in-out) que se cancela al primer gesto manual (`wheel`/`touchstart`)
+       y compensa dinámicamente la altura del header auto-hide al subir.
        ====================================================================== */
     var activeScrollRaf = null;
     function cancelSmoothScroll() {
@@ -278,6 +341,12 @@
         activeScrollRaf = requestAnimationFrame(step);
     }
 
+    /**
+     * Desplaza hacia un elemento destino revelando de inmediato cualquier ancestro o hijo
+     * con `.fold-reveal` (evita saltos de altura por animaciones pendientes).
+     * Cuando se sube hacia el ancla (o `forceHeaderOffset` es true) reserva espacio para
+     * el header fijo, ya que este reaparece al hacer scroll ascendente.
+     */
     function scrollToAnchorElement(targetElement, duration, forceHeaderOffset) {
         if (!targetElement) return;
         targetElement.classList.add('revealed');
@@ -296,6 +365,11 @@
         smoothScrollTo(Math.max(0, rawDest - offset), duration || 520);
     }
 
+    /**
+     * Enlaza enlaces internos con hash (`#seccion`), activando además pestañas de Empresa
+     * (`data-tab-target`) o filtros de productos (`data-cat`) antes de desplazarse.
+     * Compara la ruta contra `WP.homeUrl` para soportar instalaciones WP en subdirectorios.
+     */
     function bindSmoothScrollLinks(root) {
         $$('a[href*="#"], a.header-inicio-link', root || document).forEach(function (anchor) {
             if (anchor.dataset.scrollBound === '1') return;
@@ -363,6 +437,12 @@
         return p.indexOf('redaccion') !== -1 || p.indexOf('contactos') !== -1;
     }
 
+    /**
+     * Inicializa el encabezado institucional.
+     * En WordPress `header.php` ya imprime `<header>` dentro de `#site-header`;
+     * en ese caso se omite la inyección de HTML estático y se invoca directamente
+     * `initHeaderBehavior()` para enlazar selector de idioma, auto-hide y drawer móvil.
+     */
     function renderHeader() {
         if (isStandaloneBackofficePage()) return;
         var h = $('#site-header') || $('#header-container');
@@ -529,6 +609,13 @@
         initHeaderBehavior();
     }
 
+    /**
+     * Enlaza el comportamiento interactivo del encabezado de forma idempotente (`dataset.*Bound`):
+     * - Sincroniza el `<select>` de idiomas con la cookie `googtrans`.
+     * - Oculta/muestra el header al hacer scroll con umbrales asimétricos (`DOWN_THRESHOLD`,
+     *   `UP_THRESHOLD`, `HIDE_AFTER`), pausado mientras el menú móvil o un dropdown estén activos.
+     * - Controla el drawer móvil y el acordeón de submenús en viewports `<= 992px`.
+     */
     function initHeaderBehavior() {
         var select = $('#alcoa-lang-select');
         if (select && select.dataset.bound !== '1') {
@@ -562,6 +649,7 @@
                     headerContainer.style.transform = hidden ? 'translateY(-105%)' : 'translateY(0)';
                     headerContainer.style.pointerEvents = hidden ? 'none' : 'auto';
 
+                    // Desvanecimiento progresivo de la franja inferior durante los primeros 90px
                     if (liveFadeEl) {
                         var fadeRatio = (!hidden && scrollY <= 90) ? Math.max(0, 1 - (scrollY / 90)) : 0;
                         liveFadeEl.style.opacity = fadeRatio.toFixed(3);
@@ -686,6 +774,10 @@
         bindSmoothScrollLinks(headerContainer);
     }
 
+    /**
+     * Renderiza el pie de página solo como respaldo fuera de WordPress;
+     * cuando `footer.php` ya imprimió `<footer>`, retorna sin modificar el DOM.
+     */
     function renderFooter() {
         if (isStandaloneBackofficePage()) return;
         var f = $('#site-footer');
@@ -752,6 +844,11 @@
     /* ======================================================================
        5. INTERACTIVIDAD DEL HOME (BANNER ROTATIVO, TABS, PRODUCTOS, VIDEOS, FAQ)
        ====================================================================== */
+    /**
+     * Controla el Hero Slider de 3 líneas productivas (Laminación, Fundición, Extrusión):
+     * rotación automática cada 6s con pausa en hover, navegación por flechas/indicadores,
+     * soporte táctil swipe (`> 40px`) y CTA que activa el filtro de catálogo correspondiente.
+     */
     function initHeroSlider() {
         var heroSection = $('.alcoa-hero');
         if (!heroSection) return;
@@ -857,16 +954,29 @@
         }
     }
 
+    /**
+     * Motor del Catálogo de 33 Productos Oficiales 2025:
+     * - Reubica `#productFichaPanel` como hijo directo de `document.body` para escapar
+     *   de contextos de apilamiento (`transform`/`overflow`/`z-index`) creados por
+     *   secciones con `.fold-reveal`.
+     * - Alimenta el modal de Ficha Técnica desde `C.productos[idx]` con respaldo en
+     *   `defaultSpecs` (índices destacados 0 y 28) y tabla oficial de códigos/dimensiones.
+     * - Prellena el formulario de contacto al pulsar "Cotizar" (`cotizarProducto`).
+     * - En la vista de catálogo (`#catalogoOrderedGrid`), renderiza los 33 productos
+     *   ordenados por `orden`, con filtro por línea (`?linea=`) y buscador en vivo.
+     */
     function initProductosCatalogo() {
         var fichaPanel = $('#productFichaPanel');
         var fichaCloseBtn = $('#fichaCloseBtn');
         var fichaBtnCerrarFooter = $('#fichaBtnCerrarFooter');
         var fichaBtnCotizar = $('#fichaBtnCotizar');
 
+        // Teletransporte a <body> para garantizar cobertura viewport completa del overlay modal
         if (fichaPanel && fichaPanel.parentElement !== document.body) {
             document.body.appendChild(fichaPanel);
         }
 
+        // Especificaciones mínimas de respaldo para los 2 destacados del Home si aún no cargó contenido.json
         var defaultSpecs = {
             0: {
                 orden: 1,
@@ -1030,6 +1140,11 @@
             }
         }
 
+        /**
+         * Preselecciona el producto en el `<select>` de interés (creando la opción si no
+         * existe en el listado base), redacta el mensaje inicial de cotización y desplaza
+         * el foco suavemente hacia el formulario de contacto.
+         */
         function cotizarProducto(producto) {
             var interesSelect = $('#contacto-interes') || $('#interes');
             var comentarioArea = $('#contacto-comentario') || $('textarea[name="comentario"]');
@@ -1245,6 +1360,11 @@
         });
     }
 
+    /**
+     * Visor modal de videos de procesos productivos (`#videoPlayerPanel`).
+     * Reubica el modal en `document.body` y limpia `bodyEl.innerHTML` al cerrar para
+     * detener inmediatamente la reproducción y el streaming del `<video>`.
+     */
     function initGaleriaVideos() {
         var panel = $('#videoPlayerPanel');
         var closeBtn = $('#videoPanelCloseBtn');
@@ -1320,6 +1440,18 @@
         });
     }
 
+    /**
+     * Controlador unificado de Galería (Home Coverflow 3D + Página Galería + Lightbox 1:1):
+     * - Combina series desde `C.galeria_colada_continua` y `C.galeria_fotos` con arreglos
+     *   de respaldo embebidos (`defaultColadaFotos`, `defaultFotos`).
+     * - Reubica `#galeriaLightboxModal` en `document.body` y soporta zoom nativo 1:1
+     *   (resolución original sin escalado con desplazamiento libre), lectura de dimensiones
+     *   reales (`naturalWidth × naturalHeight`), tira de miniaturas y navegación por teclado.
+     * - En el Home (`#homeGaleriaCoverflow`), gestiona un carrusel circular 3D con cálculo
+     *   modular de offsets (`-3..+3`), barra de progreso y pausa al hover/focus/lightbox.
+     * - En la página Galería, filtra videos y fotografías por categoría (`?cat=`, `?tipo=`)
+     *   y búsqueda de texto libre.
+     */
     function initPaginaGaleria() {
         var fotosGrid = $('#galeriaFotosGrid');
         var coladaGrid = $('#galeriaColadaGrid');
@@ -1402,6 +1534,7 @@
         }
 
         // Lightbox de fotografías en alta resolución (unificado para Colada Continua y Galería General)
+        // Se teletransporta a `document.body` para quedar siempre sobre cualquier sección/header.
         var lbModal = $('#galeriaLightboxModal');
         if (lbModal && lbModal.parentElement !== document.body) {
             document.body.appendChild(lbModal);
@@ -1423,6 +1556,10 @@
         var currentPhotoIndex = 0;
         var isNativeZoom = false;
 
+        /**
+         * Conmuta la visualización de la fotografía entre ajuste al viewport y resolución
+         * nativa 1:1 (`.is-native-res`), reiniciando el scroll del visor al desactivar zoom.
+         */
         function setLightboxNativeZoom(enabled) {
             isNativeZoom = !!enabled;
             if (lbStage) {
@@ -1619,11 +1756,17 @@
                         cfProgressBar.style.transition = 'none';
                         cfProgressBar.style.width = '0%';
                         if (cfPausedByHover || cfPausedByLightbox) return;
+                        // Reflow forzado para reiniciar la transición CSS lineal desde 0%
                         void cfProgressBar.offsetWidth;
                         cfProgressBar.style.transition = 'width ' + AUTOPLAY_MS + 'ms linear';
                         cfProgressBar.style.width = '100%';
                     }
 
+                    /**
+                     * Calcula la distancia circular más corta (`-half .. +half`) de cada tarjeta
+                     * respecto a `cfActive` y asigna `data-offset` (`-3..3`, `far-left`, `far-right`)
+                     * para posicionar las láminas 3D vía CSS sin clonar nodos DOM.
+                     */
                     function renderCoverflowState(index) {
                         cfActive = ((index % totalFotos) + totalFotos) % totalFotos;
                         var half = Math.floor(totalFotos / 2);
@@ -1898,8 +2041,20 @@
     }
 
     /* ======================================================================
-       6. PULSO INDUSTRIAL CVG ALCASA (TOP 10 NOTICIAS CON MINIATURA, RESUMEN, FECHA Y HORA)
+       6. PULSO INDUSTRIAL CVG ALCASA (NOTICIAS VÍA REST PROXY WP + RESPALDOS)
+       ----------------------------------------------------------------------
+       Flujo de datos con degradación progresiva en 3 niveles:
+         1) REST proxy WordPress (`CFG.noticias` -> `/wp-json/alcasa/v1/noticias`)
+         2) Respaldo JSON local (`CFG.respaldo` -> `noticias.json`, con
+            paginación en cliente cuando `data-paginated="true"`)
+         3) Respaldo visual en `<iframe>` apuntando a `WP.pages.periodico`
+       Soporta modo compacto/Top 10 en Inicio y modo paginado con búsqueda y
+       filtros de fecha en la página de Prensa, además de modal de vista rápida
+       teletransportado a `document.body` con carrusel sincronizado.
        ====================================================================== */
+    /**
+     * Separa fecha y hora desde formatos heterogéneos y formatea la hora a reloj 12h (`a.m.`/`p.m.`).
+     */
     function separarFechaHora(fechaRaw, fechaSoloRaw, horaSoloRaw) {
         var fechaSolo = (fechaSoloRaw || '').trim();
         var horaSolo = (horaSoloRaw || '').trim();
@@ -1935,6 +2090,11 @@
         };
     }
 
+    /**
+     * Normaliza un registro de noticia proveniente de distintas fuentes (REST proxy,
+     * portal `:5001` o `noticias.json`) a un esquema uniforme: decodifica `\uXXXX`,
+     * aplica `normalizarCVG()`, limita la galería a 20 imágenes y asigna imagen fallback.
+     */
     function normNoticia(n, idx) {
         var pick = function (ks) {
             for (var i = 0; i < ks.length; i++) {
@@ -2043,6 +2203,11 @@
             '</article>';
     }
 
+    /**
+     * Inicializa la grilla de noticias (`#prensaNoticiasGrid` / `#noticias`),
+     * gestiona el modal `#noticiaDetailPanel` en `document.body`, la paginación
+     * sincronizada con `?page=`, los filtros de búsqueda y el auto-carrusel de 6s.
+     */
     function initNoticias() {
         var gridEl = $('#prensaNoticiasGrid') || $('#noticias');
         if (!gridEl) return;
@@ -2057,6 +2222,7 @@
         var paginationBar = $('#prensaPaginationBar');
         var isPaginatedMode = gridEl.getAttribute('data-paginated') === 'true';
 
+        // Reubica el modal de vista rápida en `document.body` para evitar recortes por overflow/z-index
         if (detailPanel && detailPanel.parentElement !== document.body) {
             document.body.appendChild(detailPanel);
         }
@@ -2158,6 +2324,11 @@
             }
         }
 
+        /**
+         * Consulta noticias en el endpoint REST (`CFG.noticias`).
+         * Ante cualquier error HTTP/red o plugin inactivo, degrada al respaldo JSON (`CFG.respaldo`)
+         * y, si tampoco hay resultados disponibles, activa el `<iframe>` del Periódico Digital.
+         */
         function cargarListaNoticias(forzarSinCache) {
             if (isPaginatedMode) {
                 var fAct = obtenerFiltrosActivos();
@@ -2538,10 +2709,15 @@
     }
 
     /* ======================================================================
-       7. FORMULARIOS BACKEND PHP (CONTACTO Y POSTULACIÓN DE CV)
+       7. FORMULARIOS HACIA REST API DEL PLUGIN `cvg-alcasa-core` (CONTACTO Y CV)
+       ----------------------------------------------------------------------
+       Envía `FormData` multipart vía `POST` incluyendo `X-WP-Nonce` (`wpHeaders()`)
+       hacia `/wp-json/alcasa/v1/contacto` y `/wp-json/alcasa/v1/cv`.
+       Si el plugin no está activo en WordPress (`!CFG.contacto` / `!CFG.cv`),
+       informa al usuario sin disparar peticiones rotas a `/api/*.php`.
        ====================================================================== */
     function initFormularios() {
-        // 7.1 Formulario de Contacto (/api/contacto.php)
+        // 7.1 Formulario de Contacto (`CFG.contacto` -> REST `/alcasa/v1/contacto`)
         var formContacto = $('#formContacto') || $('#contacto-form');
         if (formContacto) {
             var btnContacto = $('#btnContactoEnviar') || $('button[type="submit"]', formContacto);
@@ -2566,6 +2742,7 @@
                     msgContacto.className = 'contacto-mensaje';
                 }
 
+                // Guardia WordPress: exige plugin `cvg-alcasa-core` activo para registrar en BD
                 if (!CFG.contacto) {
                     if (msgContacto) {
                         msgContacto.textContent = 'Activa el plugin cvg-alcasa-core (Fase B) para registrar mensajes en WordPress.';
@@ -2609,7 +2786,9 @@
             });
         }
 
-        // 7.2 Formulario de Postulación de Síntesis Curricular (/api/cv.php)
+        // 7.2 Formulario de Postulación de Síntesis Curricular (`CFG.cv` -> REST `/alcasa/v1/cv`)
+        // Valida presencia y límite máximo de 10 MB en cliente (además de la validación en servidor)
+        // y normaliza los campos `empresa`, `interes` y `comentario` para la bandeja administrativa.
         var formCV = $('#formPostulacionCV') || $('#cv-form');
         if (formCV) {
             var fileInput = $('#cv-archivo', formCV);
@@ -2737,6 +2916,10 @@
     /* ======================================================================
        8. INTERSECTION OBSERVER PARA SECCIONES (.fold-reveal) E INICIO GLOBAL
        ====================================================================== */
+    /**
+     * Observa bloques `.fold-reveal` y los marca como `.revealed` al entrar en pantalla,
+     * encadenando la animación de cualquier `.blur-text` interno aún pendiente.
+     */
     function initFoldReveal() {
         var foldElements = $$('.fold-reveal');
         if ('IntersectionObserver' in window && foldElements.length > 0) {
@@ -2761,6 +2944,17 @@
         }
     }
 
+    /**
+     * Punto de entrada único (`boot`) del tema WordPress:
+     * 1. Enlaza header/footer de inmediato para evitar parpadeos en el primer pintado.
+     * 2. Descarga `CFG.contenido` (REST `/alcasa/v1/contenido` o `contenido.json`) con
+     *    tolerancia a fallos (`C = {}` si falla) para que ningún módulo quede bloqueado.
+     * 3. Inicializa cada subsistema de forma idempotente (cada función sale temprano si
+     *    su contenedor no está presente en la plantilla WP actual).
+     * 4. Resuelve anclas iniciales en `window.location.hash` con un segundo ajuste diferido
+     *    (450ms) para compensar cambios de altura tras renderizar contenido dinámico,
+     *    cancelándolo si el usuario ya interactuó manualmente con el scroll.
+     */
     function boot() {
         renderHeader();
         renderFooter();

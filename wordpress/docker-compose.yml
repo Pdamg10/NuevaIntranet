@@ -1,4 +1,21 @@
+# ==============================================================================
+# Stack Docker de WordPress para el Portal Institucional CVG Alcasa (:8080)
+# ==============================================================================
+# Arquitectura de servicios:
+#   - db        : MySQL 8.0 con almacenamiento persistente y soporte utf8mb4.
+#   - wordpress : WordPress sobre PHP 8.2 + Apache expuesto en ${WP_PORT:-8080}.
+#   - wpcli     : Utilidad WP-CLI bajo perfil "tools" (no arranca por defecto;
+#                 se invoca puntualmente vía `docker compose --profile tools run`).
+#
+# Variables de entorno:
+#   Se leen automáticamente desde `wordpress/.env` (ver `.env.example`).
+#   Los valores tras `:-` son respaldos solo para desarrollo local; en Ubuntu
+#   de pruebas o producción deben definirse claves fuertes en `.env`.
+# ==============================================================================
+
 services:
+  # Base de datos relacional para WordPress y tablas personalizadas del plugin
+  # cvg-alcasa-core (contactos, postulaciones, etc.).
   db:
     image: mysql:8.0
     container_name: alcasa-wp-db
@@ -8,32 +25,43 @@ services:
       MYSQL_USER: ${MYSQL_USER:-alcasa_user}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-AlcasaDev#2026_CambiaEstaClave}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-AlcasaRoot#2026_CambiaEstaClave}
+    # utf8mb4 garantiza compatibilidad completa con tildes, eñes y caracteres Unicode.
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
+      # Volumen nombrado persistente: sobrevive a recreaciones y actualizaciones.
       - wp_db_data:/var/lib/mysql
+    # Healthcheck requerido por `depends_on.condition: service_healthy` en wordpress/wpcli.
+    # Se usa `$$` para que Docker Compose no interpole las variables antes de enviarlas al contenedor.
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
       interval: 10s
       timeout: 5s
       retries: 10
 
+  # Aplicación web principal (WordPress + Apache + tema/plugin CVG Alcasa).
   wordpress:
     image: wordpress:php8.2-apache
     container_name: alcasa-wp-app
     restart: unless-stopped
+    # Espera a que MySQL acepte conexiones reales antes de iniciar Apache/WordPress.
     depends_on:
       db:
         condition: service_healthy
     ports:
+      # Publica el puerto 80 interno del contenedor en :8080 (configurable vía WP_PORT).
       - "${WP_PORT:-8080}:80"
     environment:
       WORDPRESS_DB_HOST: db:3306
       WORDPRESS_DB_NAME: ${MYSQL_DATABASE:-alcasa_wp}
       WORDPRESS_DB_USER: ${MYSQL_USER:-alcasa_user}
       WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-AlcasaDev#2026_CambiaEstaClave}
+      # Rutas e integraciones consumidas por el tema cvg-alcasa y el plugin cvg-alcasa-core.
       ALCASA_MEDIA_BASE_URL: ${ALCASA_MEDIA_BASE_URL:-/alcasa-media}
       ALCASA_DATA_BASE_URL: ${ALCASA_DATA_BASE_URL:-/alcasa-data}
       ALCASA_NEWS_URL: ${ALCASA_NEWS_URL:-http://alcasa.com.ve:5001}
+      # Bloque PHP inyectado en wp-config.php al inicializar el contenedor.
+      # Fijar WP_HOME/WP_SITEURL por constante evita redirecciones rotas al cambiar de host/puerto.
+      # ALCASA_PRIVATE_STORAGE apunta fuera de /var/www/html para impedir acceso HTTP directo a CVs.
       WORDPRESS_CONFIG_EXTRA: |
         define('WP_HOME', getenv('WP_HOME') ?: '${WP_HOME:-http://localhost:8080}');
         define('WP_SITEURL', getenv('WP_SITEURL') ?: '${WP_SITEURL:-http://localhost:8080}');
@@ -42,8 +70,11 @@ services:
         define('ALCASA_NEWS_URL', getenv('ALCASA_NEWS_URL') ?: 'http://alcasa.com.ve:5001');
         define('ALCASA_PRIVATE_STORAGE', '/var/www/alcasa-private');
     volumes:
+      # Núcleo de WordPress, wp-config.php, .htaccess y wp-content/uploads persistentes.
       - wp_core_data:/var/www/html
+      # Límites PHP personalizados (CVs <= 10 MB y multimedia) montados en solo lectura.
       - ./config/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
+      # Bind mounts del código versionado en Git para reflejar cambios sin reconstruir imagen.
       - ./wp-content/themes/cvg-alcasa:/var/www/html/wp-content/themes/cvg-alcasa
       - ./wp-content/plugins/cvg-alcasa-core:/var/www/html/wp-content/plugins/cvg-alcasa-core
       # Media y datos compartidos en solo lectura para no duplicar 174 MB dentro de wordpress/
@@ -53,6 +84,8 @@ services:
       # Almacenamiento privado fuera de la raíz web (CVs subidos en Fase B)
       - wp_private_storage:/var/www/alcasa-private
 
+  # Contenedor efímero de WP-CLI para automatizar instalación, páginas y caché.
+  # Pertenece al perfil "tools" para no quedar levantado con `docker compose up -d`.
   wpcli:
     image: wordpress:cli-php8.2
     container_name: alcasa-wp-cli
@@ -60,6 +93,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # Ejecuta como UID/GID 33 (www-data) para mantener consistencia de permisos con Apache
+    # al escribir en wp_core_data (.htaccess, traducciones, etc.).
     user: "33:33"
     environment:
       WORDPRESS_DB_HOST: db:3306
@@ -75,6 +110,8 @@ services:
       - ./wp-content/plugins/cvg-alcasa-core:/var/www/html/wp-content/plugins/cvg-alcasa-core
       - ../data:/var/www/html/alcasa-data:ro
 
+# Volúmenes nombrados administrados por Docker (se conservan en actualizaciones;
+# nunca ejecutar `docker compose down -v` en un entorno con datos reales).
 volumes:
   wp_db_data:
   wp_core_data:

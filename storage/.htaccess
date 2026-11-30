@@ -1,1 +1,8 @@
+# Bloqueo total de acceso HTTP directo en Apache (2.4+) para el directorio `storage/` y sus subcarpetas.
+# Protege datos sensibles que residen temporalmente dentro de la raíz web:
+# - `usuarios_config.json` (configuración y credenciales de acceso administrativo)
+# - `contactos.csv` y `postulaciones.csv` (datos personales de visitantes y postulantes)
+# - `cv/*` (síntesis curriculares adjuntas, descargables solo tras autenticación en `api/admin_datos.php`)
+# - `noticias_ocultas.json` y `noticias_historial.json` (estado interno editorial)
+# Nota: requiere `AllowOverride` habilitado en Apache; su contraparte en IIS está en `web.config`.
 Require all denied

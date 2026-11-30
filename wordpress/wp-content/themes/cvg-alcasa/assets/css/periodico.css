@@ -1,4 +1,29 @@
-/* Estilos del Periódico Digital CVG Alcasa (encolados en WordPress) */
+/* ==========================================================================
+   PERIÓDICO DIGITAL CVG ALCASA — HOJA DE ESTILOS EDITORIAL (WORDPRESS)
+   ==========================================================================
+   Propósito y arquitectura:
+   - Maquetación tipo periódico digital encolada en WordPress para las vistas
+     standalone del Periódico Digital (portada paginada y vista de lectura
+     individual de cada noticia).
+   - Hereda tokens corporativos definidos en `main.css` (`--alcasa-blue`,
+     `--alcasa-accent`, `--alcasa-accent-light`, `--transition`), manteniendo
+     identidad visual coherente con el portal principal (`alcasa.com.ve`).
+
+   Índice de bloques:
+   1. Lienzo base y contenedor editorial (.pd-container)
+   2. Franja superior institucional (.pd-top)
+   3. Cabecera / Masthead editorial (.pd-cabecera)
+   4. Barra de navegación principal (.pd-navbar)
+   5. Alertas flash, barra de filtros de búsqueda y paginación (.pd-filters, .paginacion)
+   6. Portada / Grilla de tarjetas periodísticas (.pd-grid, .pd-card)
+   7. Vista de lectura de noticia individual / Modo tabloide (.pd-detalle, .pd-tabloide)
+   8. Modales informativos (z-index: 9999) (.pd-modal)
+   9. Botones flotantes de navegación rápida (z-index: 9998) (.nav-botones)
+   10. Pie institucional (.pd-footer)
+   11. Adaptabilidad móvil (<= 760px)
+   ========================================================================== */
+
+/* 1. Lienzo standalone y ancho máximo de lectura editorial (1100px) */
 body.admin-standalone-body {
             margin: 0;
             background: #f1f5f9;
@@ -8,7 +33,7 @@ body.admin-standalone-body {
         }
         .pd-container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
 
-        /* =================== FRANJA SUPERIOR (distribución :5001, estilo copia) =================== */
+        /* =================== 2. FRANJA SUPERIOR INSTITUCIONAL (distribución :5001, estilo copia) =================== */
         .pd-top {
             background: linear-gradient(90deg, #054A91 0%, #236EB8 100%);
             color: #ffffff; padding: 0.5rem 0;
@@ -19,7 +44,7 @@ body.admin-standalone-body {
         .pd-top span { margin: 0 15px; }
         .pd-top .pd-top-sep { margin: 0 2px; opacity: 0.6; }
 
-        /* =================== CABECERA EDITORIAL (blanca como el portal vivo) =================== */
+        /* =================== 3. CABECERA EDITORIAL / MASTHEAD (blanca como el portal vivo) =================== */
         .pd-cabecera {
             background: #ffffff;
             padding: 1.5rem 0 0.5rem;
@@ -30,6 +55,7 @@ body.admin-standalone-body {
             display: flex; align-items: center; justify-content: space-between;
             gap: 18px; flex-wrap: wrap;
         }
+        /* `min-width: 0` permite truncar/envolver el título sin romper el flex en pantallas medianas */
         .pd-logo-area { display: flex; align-items: center; gap: 20px; min-width: 0; }
         .pd-logo-area img { height: 78px; width: auto; }
         .pd-titulo-peri h1 {
@@ -40,6 +66,7 @@ body.admin-standalone-body {
             display: block; font-size: 0.75rem; color: #64748b;
             letter-spacing: 2.5px; font-weight: 600; text-transform: uppercase; margin-top: 2px;
         }
+        /* Recuadro de edición y fecha al estilo de cabecera de diario impreso */
         .pd-fecha-edicion {
             text-align: right; font-size: 0.9rem; color: #334155;
             background: #f1f5f9; border-left: 4px solid var(--alcasa-blue);
@@ -47,7 +74,7 @@ body.admin-standalone-body {
         }
         .pd-fecha-edicion .pd-edicion-b { font-weight: 800; color: #1c4d8f; font-size: 0.98rem; }
 
-        /* =================== BARRA DE NAVEGACIÓN (como el portal vivo) =================== */
+        /* =================== 4. BARRA DE NAVEGACIÓN (como el portal vivo) =================== */
         .pd-navbar {
             background: linear-gradient(90deg, #054A91 0%, #236EB8 100%);
             padding: 0.5rem 0;
@@ -64,8 +91,9 @@ body.admin-standalone-body {
         }
         .pd-nav-links li a:hover { color: #FFD700; }
 
-        /* =================== CONTENIDO =================== */
+        /* =================== 5. CONTENIDO, ALERTAS, FILTROS Y PAGINACIÓN =================== */
         .pd-main { padding: 0 20px 30px; }
+        /* Mensajes flash de retroalimentación (éxito / error tras operaciones editoriales) */
         .pd-flash { display: flex; flex-direction: column; gap: 8px; margin: 1.2rem 0 0; }
         .pd-alert {
             padding: 0.75rem 1.25rem; border-radius: 10px; font-weight: 700; font-size: 0.9rem;
@@ -74,6 +102,7 @@ body.admin-standalone-body {
         .pd-alert.ok { color: #155724; border-left: 5px solid #28a745; border-top: 1px solid #d9f5e2; border-right: 1px solid #d9f5e2; border-bottom: 1px solid #d9f5e2; }
         .pd-alert.danger { color: #721c24; border-left: 5px solid #dc3545; border-top: 1px solid #fbe3e6; border-right: 1px solid #fbe3e6; border-bottom: 1px solid #fbe3e6; }
 
+        /* Barra de búsqueda y filtrado por texto, fecha exacta, categoría y año */
         .pd-filters {
             display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
             background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;
@@ -81,6 +110,7 @@ body.admin-standalone-body {
             margin: 1.2rem 0 0.5rem;
         }
         .pd-search { position: relative; flex: 2 1 250px; }
+        /* Icono decorativo de lupa; `pointer-events: none` evita bloquear el clic en el input */
         .pd-search > i {
             position: absolute; left: 13px; top: 50%; transform: translateY(-50%);
             color: #7b8ca1; font-size: 0.92rem; pointer-events: none;
@@ -92,6 +122,7 @@ body.admin-standalone-body {
         }
         .pd-search input::placeholder { color: #94a3b8; }
         .pd-search input:focus { outline: 2px solid var(--alcasa-blue); outline-offset: 1px; }
+        /* Selector de fecha compuesto; `:focus-within` resalta el marco contenedor al enfocar el input */
         .pd-date {
             display: flex; align-items: center; gap: 7px;
             border: 1px solid #cbd5e1; border-radius: 8px; padding: 0 10px;
@@ -124,6 +155,7 @@ body.admin-standalone-body {
         }
         .pd-btn-limpiar:hover { filter: brightness(1.12); }
 
+        /* Controles de paginación en pastillas redondeadas */
         .paginacion {
             display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
             gap: 6px; margin: 0.6rem 0;
@@ -139,9 +171,11 @@ body.admin-standalone-body {
             background: linear-gradient(135deg, #0a3f7c, #1c72c0);
             border-color: transparent; color: #fff;
         }
+        /* `pointer-events: none` impide clics en controles de extremo deshabilitados */
         .paginacion .disabled { opacity: 0.45; cursor: not-allowed; background: #f8fafc; pointer-events: none; }
         .paginacion .separador { border: none; background: transparent; color: #64748b; padding: 0 2px; min-width: auto; }
 
+        /* Encabezado de sección con filete doble inferior de estética periodística */
         .pd-titulo-seccion {
             font-size: 1.5rem; font-weight: 800; color: #1c4d8f;
             margin: 1.2rem 0 0.5rem;
@@ -151,7 +185,8 @@ body.admin-standalone-body {
         }
         .pd-titulo-seccion i { color: var(--alcasa-blue); font-size: 1.2rem; }
 
-        /* =================== TARJETAS (distribución :5001, estilo copia) =================== */
+        /* =================== 6. PORTADA / TARJETAS EN COLUMNAS (distribución :5001, estilo copia) =================== */
+        /* Grilla fluida multi-columna (3 columnas en escritorio de 1100px, colapsando a 1 en <= 760px) */
         .pd-grid {
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
@@ -164,12 +199,15 @@ body.admin-standalone-body {
             transition: var(--transition);
         }
         .pd-card:hover { box-shadow: 0 10px 24px rgba(10, 63, 124, 0.14); }
+        /* `object-position: top` prioriza rostros y zona superior en fotografías institucionales */
         .pd-img { width: 100%; height: 180px; object-fit: cover; object-position: top; display: block; border-bottom: 3px solid var(--alcasa-blue); }
+        /* Placeholder visual cuando una nota no tiene fotografía asociada */
         .pd-img-ph {
             width: 100%; height: 180px; display: flex; align-items: center; justify-content: center;
             background: #e8eef4; color: #9fb0c0; font-size: 2.4rem; border-bottom: 3px solid var(--alcasa-blue);
         }
         .pd-body { padding: 1rem; flex: 1; display: flex; flex-direction: column; }
+        /* `overflow-wrap: anywhere` evita desbordamiento por palabras largas o URLs en titulares */
         .pd-titulo-nota {
             margin: 0 0 0.2rem; font-size: 1.08rem; font-weight: 800;
             color: #1c4d8f; line-height: 1.25; overflow-wrap: anywhere;
@@ -190,6 +228,7 @@ body.admin-standalone-body {
             border-radius: 999px; padding: 2px 9px;
             font-size: 0.6rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase;
         }
+        /* Recorte uniforme a 4 líneas para mantener alturas equilibradas entre columnas */
         .pd-resumen {
             flex: 1; color: #3b4859; margin: 0 0 0.8rem;
             font-size: 0.88rem; line-height: 1.5; display: -webkit-box;
@@ -205,6 +244,7 @@ body.admin-standalone-body {
             box-shadow: 0 4px 12px rgba(10, 63, 124, 0.25);
         }
         .pd-btn-leer:hover { filter: brightness(1.08); }
+        /* Franja administrativa inferior visible solo para editores autenticados */
         .pd-adm { border-top: 1px solid #eef2f7; padding: 8px 12px; background: #f8fafc; }
         .pd-btn-editar {
             display: inline-flex; gap: 7px; align-items: center;
@@ -221,7 +261,7 @@ body.admin-standalone-body {
             font-size: 0.95rem; grid-column: 1 / -1;
         }
 
-        /* =================== NOTICIA INDIVIDUAL (distribución /noticia/761, estilo copia) =================== */
+        /* =================== 7. NOTICIA INDIVIDUAL / MODO LECTURA (distribución /noticia/761, estilo copia) =================== */
         .pd-detalle { margin: 1.2rem 0 1.5rem; }
         .pd-detalle-titulo {
             font-size: 1.65rem; font-weight: 800; color: #1c4d8f;
@@ -239,6 +279,7 @@ body.admin-standalone-body {
         }
         .pd-meta-detalle .pd-line i { font-size: 0.8rem; }
 
+        /* Barra de difusión en redes sociales y copiado rápido de enlace */
         .pd-compartir {
             display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
             padding: 0.7rem 0.9rem; margin-bottom: 0.9rem;
@@ -258,6 +299,7 @@ body.admin-standalone-body {
         .pd-sh.email { background: #cc0000; }
         .pd-sh.cp { background: #64748b; cursor: pointer; }
 
+        /* Maquetación tabloide a 2 columnas: imagen fija (300px) a la izquierda + cuerpo de lectura a la derecha */
         .pd-tabloide { display: flex; gap: 18px; align-items: flex-start; }
         .pd-imagen-principal {
             width: 300px; flex-shrink: 0;
@@ -277,6 +319,7 @@ body.admin-standalone-body {
             font-size: 0.72rem; font-weight: 700; text-decoration: none; text-transform: uppercase; letter-spacing: 0.4px;
         }
         .pd-mini-btn:hover { filter: brightness(1.09); }
+        /* Columna de lectura larga: interlineado holgado (1.7) y `min-width: 0` para prevenir desborde flex */
         .pd-texto { flex: 1; min-width: 0; background: #fff; border: 1px solid #e2e8f0; border-left: 4px solid var(--alcasa-blue); border-radius: 12px; padding: 18px 22px; font-size: 0.95rem; line-height: 1.7; color: #263243; }
         .pd-texto p { margin: 0 0 0.8rem; }
         .pd-texto p:last-child { margin-bottom: 0; }
@@ -304,7 +347,8 @@ body.admin-standalone-body {
         }
         .pd-mini-btn-sec:hover { filter: brightness(1.09); }
 
-        /* =================== MODALES (estilo ventanas copia) =================== */
+        /* =================== 8. MODALES INFORMATIVOS (estilo ventanas copia) =================== */
+        /* z-index: 9999 se ubica por encima de los botones flotantes (9998); `max-height: 88vh` con scroll interno */
         .pd-modal { display: none; position: fixed; inset: 0; background: rgba(2, 12, 27, 0.72); z-index: 9999; align-items: center; justify-content: center; padding: 18px; }
         .pd-modal.active { display: flex; }
         .pd-modal-box {
@@ -330,7 +374,8 @@ body.admin-standalone-body {
         .pd-modal-body a { color: var(--alcasa-blue); font-weight: 700; }
         .pd-modal-foot { padding: 12px 22px; background: #f8fafc; border-top: 1px solid #e2e8f0; display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
 
-        /* =================== BOTONES FLOTANTES =================== */
+        /* =================== 9. BOTONES FLOTANTES DE NAVEGACIÓN (scroll arriba/abajo) =================== */
+        /* z-index: 9998 permanece accesible sobre el contenido pero siempre por debajo de `.pd-modal` (9999) */
         .nav-botones { position: fixed; bottom: 24px; right: 24px; display: flex; flex-direction: column; gap: 9px; z-index: 9998; }
         .nav-botones button {
             width: 46px; height: 46px; border-radius: 50%; border: 0;
@@ -340,7 +385,7 @@ body.admin-standalone-body {
         }
         .nav-botones button:hover { filter: brightness(1.09); }
 
-        /* =================== PIE (distribución :5001, estilo copia) =================== */
+        /* =================== 10. PIE EDITORIAL (distribución :5001, estilo copia) =================== */
         .pd-footer {
             margin-top: 2.4rem;
             background: linear-gradient(90deg, #052a52, #054A91);
@@ -351,7 +396,8 @@ body.admin-standalone-body {
         .pd-footer a { color: #9fd4ff; font-weight: 700; cursor: pointer; }
         .pd-footer a:hover { color: #fff; text-decoration: underline; }
 
-        /* =================== MÓVIL =================== */
+        /* =================== 11. ADAPTABILIDAD MÓVIL (<= 760px) =================== */
+        /* Apila cabecera, grilla de portada (1 columna) y modo lectura tabloide (imagen arriba, texto abajo) */
         @media (max-width: 760px) {
             .pd-top span { margin: 0 6px; font-size: 0.72rem; }
             .pd-cabecera-in { justify-content: center; text-align: center; }

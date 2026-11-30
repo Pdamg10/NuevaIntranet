@@ -2,6 +2,16 @@
 /**
  * Pie de página corporativo único del tema CVG Alcasa v2.
  *
+ * Responsabilidades:
+ * - Cierra las vistas estándar invocadas con `get_footer()` (todas excepto
+ *   `page-periodico.php`, que tiene su propio pie editorial).
+ * - Mantiene paridad estructural (`#site-footer`, `#contacto`, botón flotante
+ *   WhatsApp) con el footer compartido del portal raíz estático.
+ * - Sincroniza enlaces a páginas de WordPress vía `cvg_alcasa_page_url()` y
+ *   filtros de catálogo (`add_query_arg('linea', ...)`) escapados con `esc_url()`.
+ * - Ejecuta `wp_footer()` al cierre de `<body>`, punto donde WordPress inyecta
+ *   `window.ALCASA_WP`, `app.js`, `cumpleanos.js` y scripts de plugins.
+ *
  * @package CVG_Alcasa
  */
 
@@ -9,6 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// URLs portables para columnas de navegación rápida en el pie de página.
 $productos_url = cvg_alcasa_page_url( 'productos' );
 $prensa_url    = cvg_alcasa_page_url( 'prensa' );
 ?>
@@ -31,6 +42,7 @@ $prensa_url    = cvg_alcasa_page_url( 'prensa' );
 					</div>
 				</div>
 
+				<?php // Enlaces con data-tab-target coordinados con app.js para abrir la pestaña exacta en portada. ?>
 				<div class="footer-col">
 					<h4>Empresa</h4>
 					<ul>
@@ -72,6 +84,7 @@ $prensa_url    = cvg_alcasa_page_url( 'prensa' );
 	</footer>
 </div>
 
+<?php // Acceso directo flotante a Comercialización por WhatsApp (rel="noopener noreferrer" protege contra tabnabbing). ?>
 <a
 	href="https://wa.me/584122522272?text=Hola%2C%20vengo%20de%20la%20p%C3%A1gina%20web%20de%20CVG%20ALCASA%20y%20quisiera%20informaci%C3%B3n%20sobre%20sus%20productos."
 	target="_blank"
@@ -83,6 +96,7 @@ $prensa_url    = cvg_alcasa_page_url( 'prensa' );
 	<span class="whatsapp-tooltip">Contáctanos por WhatsApp</span>
 </a>
 
+<?php // Hook esencial: inyecta scripts encolados en footer (app.js, cumpleanos.js) y el objeto ALCASA_WP. ?>
 <?php wp_footer(); ?>
 </body>
 </html>

@@ -3,6 +3,16 @@
  * Proxy resiliente de noticias hacia http://alcasa.com.ve:5001 usando wp_remote_get(),
  * WordPress Transients (TTL 120s) y respaldo automático en data/noticias.json.
  *
+ * Arquitectura y flujo de datos:
+ * 1. Consulta primero el caché en WordPress Transients (salvo que `nocache` esté activo).
+ * 2. Si no hay caché, realiza scraping HTTP contra el servidor de prensa (`:5001`) con
+ *    timeout acotado (6 s) para no bloquear workers PHP de WordPress/Azure.
+ * 3. Extrae metadatos, reescribe URLs relativas hacia el upstream, normaliza la marca
+ *    institucional y sanitiza el HTML del cuerpo con `wp_kses_post()` para prevenir XSS.
+ * 4. Si el servidor `:5001` no responde o falla el parseo, degrada automáticamente al
+ *    respaldo local `data/noticias.json` (aplicando filtros de búsqueda/fecha en memoria)
+ *    sin cachear el fallo, permitiendo recuperación inmediata cuando `:5001` vuelva.
+ *
  * @package CVG_Alcasa_Core
  */
 
@@ -12,8 +22,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class CVG_Alcasa_News_Proxy {
 
+	/** Tiempo de vida en segundos para respuestas exitosas en vivo en WordPress Transients. */
 	const CACHE_TTL = 120;
 
+	/**
+	 * Resuelve la URL base del servidor upstream de noticias.
+	 * Precedencia: constante `ALCASA_NEWS_URL` -> variable de entorno -> `http://alcasa.com.ve:5001`.
+	 */
 	public static function base_url(): string {
 		$url = defined( 'ALCASA_NEWS_URL' ) ? (string) ALCASA_NEWS_URL : '';
 		if ( '' === $url ) {
@@ -26,6 +41,10 @@ class CVG_Alcasa_News_Proxy {
 		return rtrim( $url, '/' );
 	}
 
+	/**
+	 * Ejecuta una petición GET con timeout estricto y redirecciones acotadas.
+	 * Cualquier error de red o código distinto a HTTP 200 devuelve cadena vacía para activar el fallback.
+	 */
 	private static function http_get( string $url, int $timeout = 6 ): string {
 		$resp = wp_remote_get(
 			$url,
@@ -44,6 +63,10 @@ class CVG_Alcasa_News_Proxy {
 		return (string) wp_remote_retrieve_body( $resp );
 	}
 
+	/**
+	 * Convierte rutas relativas provenientes del HTML remoto en URLs absolutas hacia `base_url()`.
+	 * Preserva sin cambios URLs absolutas (`http/https`), recursos locales `/assets/` y data URIs.
+	 */
 	private static function abs_portal_url( string $u ): string {
 		$u = trim( $u );
 		if ( '' === $u ) {
@@ -56,7 +79,8 @@ class CVG_Alcasa_News_Proxy {
 	}
 
 	/**
-	 * Lee el respaldo local data/noticias.json.
+	 * Lee el respaldo local `data/noticias.json`.
+	 * Soporta tanto el formato envuelto `{"noticias": [...]}` como un arreglo JSON plano en raíz.
 	 */
 	public static function read_fallback_list(): array {
 		$file = cvg_alcasa_core_data_dir() . '/noticias.json';
@@ -75,6 +99,10 @@ class CVG_Alcasa_News_Proxy {
 		return is_array( $items ) ? array_values( $items ) : array();
 	}
 
+	/**
+	 * Indexa el listado local `noticias.json` por ID para cruces O(1) durante el enriquecimiento
+	 * de tarjetas en vivo y la búsqueda de detalle en modo fallback.
+	 */
 	private static function fallback_map(): array {
 		$map = array();
 		foreach ( self::read_fallback_list() as $item ) {
@@ -86,7 +114,17 @@ class CVG_Alcasa_News_Proxy {
 	}
 
 	/**
-	 * Obtiene el detalle de una noticia individual (?id=N).
+	 * Obtiene el detalle de una noticia individual (`?id=N`).
+	 *
+	 * Seguridad y sanitización:
+	 * - Restringe el ID a `[a-zA-Z0-9_-]` para evitar inyección de ruta en la petición upstream.
+	 * - Reescribe atributos `src` y `href` relativos del cuerpo HTML con `esc_url()`.
+	 * - Aplica `wp_kses_post()` sobre el cuerpo HTML remoto o de respaldo para neutralizar XSS.
+	 * - Solo cachea respuestas obtenidas en vivo (`esVivo = true`) durante `CACHE_TTL` segundos.
+	 *
+	 * @param string $id       Identificador de la noticia.
+	 * @param bool   $no_cache Si es `true`, omite la lectura del transient y consulta `:5001`.
+	 * @return array|null Estructura normalizada de la noticia o `null` si no existe en vivo ni en respaldo.
 	 */
 	public static function get_detail( string $id, bool $no_cache = false ): ?array {
 		$clean_id = preg_replace( '/[^a-zA-Z0-9_-]/', '', $id );
@@ -94,6 +132,7 @@ class CVG_Alcasa_News_Proxy {
 			return null;
 		}
 
+		// Clave hash fija para respetar el límite de longitud de nombres de transient en wp_options.
 		$t_key = 'alcasa_news_id_' . md5( $clean_id );
 		if ( ! $no_cache ) {
 			$cached = get_transient( $t_key );
@@ -105,6 +144,7 @@ class CVG_Alcasa_News_Proxy {
 		$base = self::base_url();
 		$html = self::http_get( $base . '/noticia/' . rawurlencode( $clean_id ), 6 );
 
+		// Parseo del HTML del portal interno de prensa (:5001) acoplado a `<article class="detalle-noticia">`.
 		if ( '' !== $html && preg_match( '/<article class="detalle-noticia">(.*?)<\/article>/s', $html, $am ) ) {
 			$art = $am[1];
 
@@ -124,6 +164,7 @@ class CVG_Alcasa_News_Proxy {
 				$nom_archivo = trim( str_replace( '📎', '', html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 			}
 
+			// Extrae el bloque principal del cuerpo, convierte rutas relativas a absolutas y filtra HTML peligroso.
 			$cuerpo = '';
 			if ( preg_match( '/<div class="texto-principal">(.*?)<\/div>\s*<\/div>\s*<div class="acciones-detalle">/s', $art, $m )
 				|| preg_match( '/<div class="texto-principal">(.*?)<\/div>/s', $art, $m ) ) {
@@ -155,13 +196,14 @@ class CVG_Alcasa_News_Proxy {
 			return $result;
 		}
 
-		// Respaldo local en data/noticias.json
+		// Respaldo local en data/noticias.json (no se cachea en transient para reintentar `:5001` pronto).
 		$bk_map = self::fallback_map();
 		if ( isset( $bk_map[ $clean_id ] ) ) {
 			$bk      = $bk_map[ $clean_id ];
 			$imgs    = ( ! empty( $bk['imagenes'] ) && is_array( $bk['imagenes'] ) ) ? $bk['imagenes'] : array( array( 'url' => $bk['imagen'] ?? '' ) );
 			$img_url = (string) ( $imgs[0]['url'] ?? ( $bk['imagen'] ?? '/assets/img/noticias/noticia-761.jpg' ) );
 			$cuerpo  = (string) ( $bk['cuerpo'] ?? ( $bk['resumen'] ?? '' ) );
+			// Si el respaldo ya trae marcado HTML se sanea con `wp_kses_post`; si es texto plano se escapa y envuelve en `<p>`.
 			$html_b  = ( false !== strpos( $cuerpo, '<p' ) || false !== strpos( $cuerpo, '<div' ) )
 				? wp_kses_post( $cuerpo )
 				: '<p>' . nl2br( esc_html( $cuerpo ) ) . '</p>';
@@ -185,7 +227,17 @@ class CVG_Alcasa_News_Proxy {
 	}
 
 	/**
-	 * Obtiene listado paginado/filtrado de noticias (?page, ?q, ?fecha, ?mes, ?anio) con fallback.
+	 * Obtiene listado paginado/filtrado de noticias (`?page`, `?q`, `?fecha`, `?mes`, `?anio`) con fallback.
+	 *
+	 * Comportamiento clave:
+	 * - La clave de caché combina todos los filtros (`md5(...)`) para aislar cada consulta en transients.
+	 * - En modo `live`, enriquece las tarjetas remotas con imágenes locales (`/assets/...`) y títulos
+	 *   curados presentes en `noticias.json` para evitar enlaces rotos o imágenes pesadas del upstream.
+	 * - Si `:5001` no responde (o no devuelve ninguna `<article class="noticia-card">`), sirve el
+	 *   respaldo local `data/noticias.json` filtrando en memoria con `source = 'fallback'`.
+	 *
+	 * @param array $args Parámetros opcionales de paginación, búsqueda y bypass de caché (`nocache`).
+	 * @return array Payload estructurado `{source, page, total_pages, total, noticias}`.
 	 */
 	public static function get_list( array $args = array() ): array {
 		$page     = isset( $args['page'] ) ? max( 0, (int) $args['page'] ) : 0;
@@ -225,6 +277,7 @@ class CVG_Alcasa_News_Proxy {
 		$bk_map    = self::fallback_map();
 
 		if ( '' !== $page_html && preg_match_all( '/<article class="noticia-card">(.*?)<\/article>/s', $page_html, $matches ) ) {
+			// Infiere el total de páginas a partir de los enlaces de paginación del HTML remoto (72 como base histórica sin filtros).
 			$total_pages = $has_filters ? 1 : 72;
 			if ( preg_match_all( '/[?&]page=(\d+)/', $page_html, $pm ) && ! empty( $pm[1] ) ) {
 				$max_p = max( array_map( 'intval', $pm[1] ) );
@@ -254,6 +307,7 @@ class CVG_Alcasa_News_Proxy {
 					$hora_solo  = $fm[2] ?? '';
 				}
 
+				// Prioriza imagen local optimizada (`/assets/...`) si existe en el respaldo; de lo contrario usa la remota o una por defecto.
 				$img = '';
 				if ( ! empty( $bk['imagen'] ) && 0 === strpos( (string) $bk['imagen'], '/assets/' ) ) {
 					$img = (string) $bk['imagen'];
@@ -312,6 +366,7 @@ class CVG_Alcasa_News_Proxy {
 						}
 						$f_solo = (string) ( $n['fecha_solo'] ?? ( $n['fecha'] ?? '' ) );
 						if ( '' !== $fecha ) {
+							// Convierte fecha HTML `<input type="date">` (`YYYY-MM-DD`) al formato local `DD/MM/YYYY`.
 							$parts = explode( '-', $fecha );
 							$dmy   = ( 3 === count( $parts ) ) ? ( $parts[2] . '/' . $parts[1] . '/' . $parts[0] ) : $fecha;
 							if ( false === strpos( $f_solo, $dmy ) ) {
@@ -340,7 +395,12 @@ class CVG_Alcasa_News_Proxy {
 	}
 
 	/**
-	 * Prueba directa de conectividad desde este servidor WordPress hacia alcasa.com.ve:5001.
+	 * Prueba directa de conectividad desde este servidor WordPress hacia `alcasa.com.ve:5001`.
+	 *
+	 * Usada por `GET /wp-json/alcasa/v1/health` y la pestaña "Estado del Sistema" en `wp-admin`.
+	 * Mide latencia real con timeout corto (5 s) y considera saludable cualquier código HTTP 2xx/3xx.
+	 *
+	 * @return array{reachable:bool, url:string, latency_ms:int, status:int, mode:string, detail:string}
 	 */
 	public static function check_connectivity(): array {
 		$url   = self::base_url() . '/?page=1';

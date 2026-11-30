@@ -2,6 +2,22 @@
 /**
  * Cabecera corporativa única del tema CVG Alcasa v2.
  *
+ * Responsabilidades:
+ * - Abre el documento HTML5 e invoca los hooks obligatorios de WordPress
+ *   (`language_attributes()`, `wp_head()`, `body_class()`, `wp_body_open()`).
+ * - Asigna el `id` semántico del `<body>` vía `cvg_alcasa_body_id()` para mantener
+ *   paridad exacta con las reglas CSS y selectores de `app.js` del portal raíz.
+ * - Sincroniza dinámicamente todas las rutas internas de navegación mediante
+ *   `cvg_alcasa_page_url()` y `add_query_arg()`, eliminando URLs fijas de entorno.
+ * - Se usa en todas las plantillas vía `get_header()` excepto `page-periodico.php`,
+ *   que renderiza su propio documento editorial autónomo.
+ *
+ * Contrato DOM con `app.js`:
+ * - `#alcoa-lang-select` (con `translate="no"`): selector de idioma del portal.
+ * - `#mainHeader`, `#mobileMenuBtn`, `#menuOverlay`, `#mainNav`, `#mobileCloseBtn`,
+ *   `#headerScrollFade`: navegación sticky y drawer móvil.
+ * - `data-tab-target`: activa pestañas internas en la sección `#empresa` de portada.
+ *
  * @package CVG_Alcasa
  */
 
@@ -9,6 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// Precalcula permalinks portables de páginas WP para evitar consultas repetidas en el menú.
 $inicio_url       = cvg_alcasa_page_url( 'inicio' );
 $productos_url    = cvg_alcasa_page_url( 'productos' );
 $galeria_url      = cvg_alcasa_page_url( 'galeria' );
@@ -17,6 +34,7 @@ $periodico_url    = cvg_alcasa_page_url( 'periodico' );
 $cumpleaneros_url = cvg_alcasa_page_url( 'cumpleaneros' );
 $admin_panel_url  = cvg_alcasa_admin_panel_url();
 
+// Banderas de estado activo en el menú según plantilla asignada a la vista actual.
 $is_inicio    = is_front_page();
 $is_productos = is_page_template( 'page-productos.php' );
 $is_galeria   = is_page_template( 'page-galeria.php' );
@@ -28,13 +46,16 @@ $is_cumple    = is_page_template( 'page-cumpleaneros.php' );
 <head>
 	<meta charset="<?php bloginfo( 'charset' ); ?>" />
 	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<?php // Hook esencial: imprime <title>, estilos encolados, favicon y metadatos de plugins. ?>
 	<?php wp_head(); ?>
 </head>
 <body id="<?php echo esc_attr( cvg_alcasa_body_id() ); ?>" <?php body_class(); ?>>
+<?php // Hook estándar WP 5.2+ inmediatamente después de abrir <body>. ?>
 <?php wp_body_open(); ?>
 
 <!-- HEADER CORPORATIVO ÚNICO (WordPress) -->
 <div id="site-header">
+	<?php // Barra institucional superior con selector de idioma (translate="no" evita autotraducción del control). ?>
 	<div class="alcoa-langbar" translate="no">
 		<div class="container langbar-inner">
 			<span class="langbar-institucional-tag">
@@ -82,6 +103,13 @@ $is_cumple    = is_page_template( 'page-cumpleaneros.php' );
 
 				<div class="menu-overlay" id="menuOverlay"></div>
 
+				<?php
+				/*
+				 * Navegación institucional fija (no wp_nav_menu) para preservar la
+				 * estructura exacta de dropdowns, query args de prefiltrado (?linea=,
+				 * ?tipo=, ?cat=) y atributos data-tab-target consumidos por app.js.
+				 */
+				?>
 				<nav class="main-navigation" id="mainNav" aria-label="Navegación principal">
 					<div class="mobile-drawer-header">
 						<div style="display: flex; align-items: center; gap: 10px">
@@ -161,6 +189,7 @@ $is_cumple    = is_page_template( 'page-cumpleaneros.php' );
 							</ul>
 						</li>
 
+						<?php // Menú Extranet: combina servicios corporativos externos y módulos internos WP (Cumpleañeros y Bandejas). ?>
 						<li class="nav-item-has-dropdown <?php echo $is_cumple ? 'active' : ''; ?>">
 							<a href="#" class="nav-link-dropdown">
 								<span>Extranet</span><i class="fas fa-chevron-down dropdown-icon"></i>

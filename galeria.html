@@ -1,4 +1,17 @@
 <!DOCTYPE html>
+<!--
+    Vista: Galería Multimedia e Industrial (/galeria.html)
+    Responsabilidad: Presentar los 4 videos institucionales de procesos, la serie fotográfica
+    especial de Colada Continua y el archivo fotográfico clasificado por planta, con reproductor
+    de video modal y lightbox de pantalla completa con zoom nativo 1:1.
+    Modo de operación: 100% estático (no requiere backend PHP).
+    Dependencias principales:
+      · CSS: /assets/css/main.css?v=2026z3, Google Fonts (Inter) y Font Awesome 6.4
+      · JS: /assets/js/app.js?v=2026z5 (inyecta header/footer, puebla grillas desde JSON,
+            controla filtros por query string ?tipo=videos / ?cat=..., reproductor y lightbox)
+      · Datos y medios: /data/contenido.json (claves galeria_colada_continua y galeria_fotos),
+                        /assets/media/videos/*.mp4 y /assets/img/galeria/*
+-->
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -13,12 +26,13 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Hoja de estilos corporativa con cache-busting (?v=) -->
     <link rel="stylesheet" href="/assets/css/main.css?v=2026z3">
 </head>
 <body id="pagina-galeria">
 
     <!-- =========================================
-         HEADER CORPORATIVO (Renderizado por /assets/js/app.js)
+         HEADER CORPORATIVO (Punto de montaje inyectado por /assets/js/app.js)
          ========================================= -->
     <div id="site-header"></div>
 
@@ -89,7 +103,10 @@
         <!-- 2. CONTENIDO COMPLETO DE LA GALERÍA MULTIMEDIA -->
         <section class="catalogo-full-section" id="galeria-explorar" style="padding-top: 10px;">
 
-            <!-- SECCIÓN DE VIDEOS INSTITUCIONALES -->
+            <!-- SECCIÓN DE VIDEOS INSTITUCIONALES
+                 Tarjetas estáticas con vista previa GIF; app.js captura .btn-ver-video y lee
+                 data-video-* (src, poster, title, badge, desc) para montar el reproductor en #videoPlayerPanel.
+                 El atributo data-categoria permite filtrar la vista al llegar con ?cat=... -->
             <div id="galeriaVideosSection" style="margin-top: 12px;">
                 <div class="galeria-dashboard-header">
                     <div class="galeria-dashboard-top">
@@ -237,7 +254,7 @@
                         Registro operativo de nuestra línea de <strong>Colada Continua</strong> en la Planta de Laminación: desde la alimentación de aluminio líquido y la solidificación directa en rodillos hasta la inspección superficial, estación de cizalla, consola de mando, bobinado industrial y la labor diaria de nuestra clase trabajadora.
                     </p>
                 </div>
-                <!-- Grilla 3x3 renderizada desde /data/contenido.json -> galeria_colada_continua -->
+                <!-- Punto de montaje 3x3: app.js renderiza aquí /data/contenido.json (galeria_colada_continua) y actualiza #galeriaColadaCountBadge -->
                 <div class="galeria-colada-grid" id="galeriaColadaGrid"></div>
             </div>
 
@@ -256,7 +273,7 @@
                     </p>
                 </div>
 
-                <!-- Grilla dinámica renderizada desde /data/contenido.json -> galeria_fotos -->
+                <!-- Punto de montaje dinámico: app.js renderiza aquí /data/contenido.json (galeria_fotos) y vincula el lightbox -->
                 <div class="galeria-fotos-grid" id="galeriaFotosGrid"></div>
             </div>
         </section>
@@ -265,6 +282,8 @@
 
     <!-- =========================================
          MODAL FLOTANTE DE REPRODUCCIÓN DE VIDEO COMPLETO
+         Comparte estructura e IDs (#videoPlayerPanel, #videoPanel*) con index.html para reutilizar
+         el reproductor centralizado en app.js; el elemento <video> se inyecta y destruye en #videoPanelMedia.
          ========================================= -->
     <div class="ficha-modal-backdrop" id="videoPlayerPanel" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="videoPanelTitle">
         <div class="ficha-modal-dialog" style="max-width: 880px;">
@@ -291,6 +310,8 @@
 
     <!-- =========================================
          MODAL FLOTANTE (LIGHTBOX) PARA VER FOTOGRAFÍAS EN PANTALLA COMPLETA
+         Comparte IDs (#galeriaLightboxModal, #lightbox*) con index.html. Soporta navegación prev/next,
+         tira de miniaturas (#lightboxThumbs) y alternancia de zoom nativo 1:1 (#lightboxNativeZoomBtn).
          ========================================= -->
     <div class="ficha-modal-backdrop" id="galeriaLightboxModal" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle">
         <div class="ficha-modal-dialog galeria-lightbox-dialog">
@@ -335,10 +356,11 @@
     </div>
 
     <!-- =========================================
-         FOOTER CORPORATIVO
+         FOOTER CORPORATIVO (Punto de montaje inyectado por /assets/js/app.js)
          ========================================= -->
     <div id="site-footer"></div>
 
+    <!-- Script principal con cache-busting (?v=) -->
     <script src="/assets/js/app.js?v=2026z5"></script>
 </body>
 </html>

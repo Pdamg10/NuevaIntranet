@@ -4,6 +4,22 @@
  *
  * Catálogo Oficial CVG Alcasa 2025 (33 productos en orden + Ficha Técnica + Cotización).
  *
+ * Jerarquía WP y equivalencia:
+ * - Registrada como plantilla seleccionable (`Template Name`) y coincidente con
+ *   el slug `productos` (`page-productos.php`). Debe estar asignada explícitamente
+ *   en wp-admin para que `cvg_alcasa_body_id()` emita `id="pagina-productos"`.
+ * - Equivale a `productos.html` del portal raíz estático.
+ *
+ * Flujo de datos y contenedores DOM consumidos por `app.js`:
+ * - `ALCASA_WP.contenidoUrl` (REST `/wp-json/alcasa/v1/contenido` o respaldo
+ *   `/alcasa-data/contenido.json`): renderiza los 33 productos en `#catalogoOrderedGrid`
+ *   y puebla el modal `#productFichaPanel` (incluyendo `#fichaTablaCodigosWrap`).
+ * - Filtrado cliente: `#catalogoFilterBar`, `#catalogoSearchInput`, `#catalogoCountBar`
+ *   y lectura del parámetro de URL `?linea=Fundición|Extrusión|Laminación`.
+ * - Solicitud de cotización: `#formContacto` interceptado por `app.js` hacia
+ *   `ALCASA_WP.contactoUrl` (`/wp-json/alcasa/v1/contacto`) con `X-WP-Nonce`;
+ *   los botones `.btn-catalog-cotizar` preseleccionan `#contacto-interes`.
+ *
  * @package CVG_Alcasa
  */
 
@@ -173,6 +189,7 @@ get_header();
                 </div>
             </div>
 
+            <?php // Poblada dinámicamente por app.js desde ALCASA_WP.contenidoUrl (REST /alcasa/v1/contenido o respaldo contenido.json). ?>
             <!-- GRILLA ORDENADA DE LOS 32 PRODUCTOS (Renderizada desde /data/contenido.json) -->
             <div class="catalogo-ordered-grid" id="catalogoOrderedGrid"></div>
         </section>
@@ -189,6 +206,7 @@ get_header();
                     Selecciona el producto del Catálogo 2025 que deseas cotizar y nuestro equipo de Comercialización te responderá a la brevedad.
                 </p>
 
+                <?php // Interceptado por app.js hacia ALCASA_WP.contactoUrl con X-WP-Nonce; .btn-catalog-cotizar preselecciona #contacto-interes. ?>
                 <form id="formContacto" class="contacto-form" autocomplete="off">
                     <div class="contacto-row">
                         <div class="contacto-field">

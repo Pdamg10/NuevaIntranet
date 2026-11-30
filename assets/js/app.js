@@ -1,21 +1,32 @@
 /* ==========================================================================
-   CVG ALUMINIO DEL CARONÍ, S.A. (CVG ALCASA) — MOTOR PRINCIPAL DEL PORTAL (v2)
-   Integra:
-   - Configuración desacoplada (CFG: contenido.json y endpoints PHP en /api/)
-   - Header Corporativo 3 Zonas (Auto-hide al deslizar) + Selector Multi-idioma + WhatsApp Flotante
-   - Animaciones BlurText y Fold-Reveal (IntersectionObserver)
-   - Slider Plano del Hero con soporte táctil y autoplay
-   - Sistema de Pestañas en Sección Empresa
-   - Catálogo Interactivo de Productos 2025 + Filtros + Ficha Técnica Inline + Cotizador
-   - Acordeón de Preguntas Frecuentes (FAQ)
-   - Pulso Industrial CVG Alcasa (Top 10 Noticias con Miniatura, Título, Descripción, Fecha y Hora)
-   - Oportunidades Laborales y Carga Real de CV (/api/cv.php)
-   - Galería de Procesos con Visor de Video Inline
-   - Formulario de Contacto (/api/contacto.php)
+   CVG ALUMINIO DEL CARONÍ, S.A. (CVG ALCASA) — CONTROLADOR CENTRAL DEL PORTAL (v2)
+   --------------------------------------------------------------------------
+   Arquitectura:
+   - Script vanilla autocontenido (IIFE sin bundler ni dependencias de compilación)
+     compartido por todas las vistas públicas del portal: index.html, productos.html,
+     galeria.html, prensa.html, minimal.html y páginas institucionales con
+     #site-header / #site-footer.
+   - Orquestación por detección de nodos DOM en boot(): cada inicializador retorna
+     temprano si sus contenedores no existen en la vista actual.
+   - Configuración desacoplada en CFG (sobreescribible vía window.ALCASA_CFG para
+     entornos distintos, ej. WordPress o subdirectorios) y estado compartido en `C`
+     (/data/contenido.json) con respaldos embebidos ante fallos de red/PHP.
+
+   Módulos integrados:
+   1. Utilidades DOM, escape XSS (esc), normalización de marca y carga JSON segura
+   2. Animaciones BlurText y Fold-Reveal (IntersectionObserver)
+   3. Traductor multi-idioma en vivo (Google Translate + cookie googtrans)
+   4. Desplazamiento suave determinístico con compensación de header fijo
+   5. Header corporativo unificado (auto-hide + drawer móvil) y footer institucional
+   6. Interactividad del Home: Hero slider, pestañas Empresa, catálogo/fichas, FAQ
+   7. Galería integral: visor de video, Colada Continua, Coverflow 3D y lightbox
+   8. Pulso Industrial (Prensa): API PHP con doble fallback (JSON local + iframe)
+   9. Formularios backend PHP: Contacto (/api/contacto.php) y CV (/api/cv.php)
    ========================================================================== */
 (function () {
     'use strict';
 
+    // Rutas de datos y endpoints PHP (sobrescribibles antes de cargar app.js con window.ALCASA_CFG)
     var CFG = Object.assign({
         contenido: '/data/contenido.json',
         noticias:  '/api/noticias.php',
@@ -24,26 +35,43 @@
         cv:        '/api/cv.php'
     }, window.ALCASA_CFG || {});
 
-    var PH = '/assets/img/placeholder.svg';
-    var C = {};
+    var PH = '/assets/img/placeholder.svg'; // Imagen de respaldo global ante errores de carga
+    var C = {};                             // Contenido institucional cargado desde CFG.contenido
 
+    // Helpers de consulta DOM acotados opcionalmente a un nodo raíz `r`
     function $(s, r) {
         return (r || document).querySelector(s);
     }
     function $$(s, r) {
         return Array.prototype.slice.call((r || document).querySelectorAll(s));
     }
+
+    /**
+     * Escapa texto plano a entidades HTML seguras contra XSS al construir marcado
+     * dinámico con innerHTML. Delega el escape al parser nativo del navegador
+     * asignando a textContent y leyendo innerHTML.
+     */
     function esc(s) {
         var d = document.createElement('div');
         d.textContent = s == null ? '' : String(s);
         return d.innerHTML;
     }
+
+    /**
+     * Convierte secuencias literales \uXXXX (frecuentes en feeds o JSON heredados
+     * doblemente serializados) a sus caracteres Unicode reales.
+     */
     function decodificarUnicode(txt) {
         if (!txt) return '';
         return String(txt).replace(/\\u([\dA-Fa-f]{4})/g, function (_, hex) {
             return String.fromCharCode(parseInt(hex, 16));
         });
     }
+
+    /**
+     * Estandariza las menciones corporativas anteponiendo "CVG" cuando falte
+     * (evitando duplicados "CVG CVG" o coincidencias tras guion mediante lookbehind).
+     */
     function normalizarCVG(txt) {
         if (!txt) return '';
         var s = String(txt);
@@ -53,6 +81,13 @@
         s = s.replace(/\bCVG\s+CVG\s+/gi, 'CVG ');
         return s;
     }
+
+    /**
+     * Descarga y parsea JSON sin caché HTTP.
+     * Rechaza explícitamente si la respuesta inicia con "<?php": esto ocurre en
+     * servidores estáticos (ej. python -m http.server) que devuelven el código PHP
+     * sin ejecutar, permitiendo activar limpiamente los fallbacks a JSON local.
+     */
     function getJSON(u) {
         return fetch(u, { cache: 'no-store' }).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -65,6 +100,10 @@
 
     /* ======================================================================
        1. ANIMACIÓN BLURTEXT (FADE-UP LIMPIO)
+       ----------------------------------------------------------------------
+       Revela elementos [data-blur-text] / .blur-text al entrar en el viewport
+       mediante IntersectionObserver (o de inmediato si llevan data-immediate).
+       Expone window.BlurText para invocación desde initFoldReveal u otras vistas.
        ====================================================================== */
     var BlurText = (function () {
         function animateElement(el, options) {
@@ -76,6 +115,8 @@
             }, options || {});
 
             if (opts.immediate) {
+                // Doble rAF: garantiza que el estado inicial (.simple-text-reveal) se pinte
+                // antes de activar .simple-text-visible para que la transición CSS se dispare.
                 el.classList.remove('simple-text-visible');
                 el.classList.add('simple-text-reveal');
                 requestAnimationFrame(function () {
@@ -109,6 +150,7 @@
                 }, { threshold: opts.threshold, rootMargin: opts.rootMargin });
                 obs.observe(el);
             } else {
+                // Respaldo para navegadores sin IntersectionObserver
                 setTimeout(trigger, 50);
             }
         }
@@ -126,13 +168,18 @@
     window.BlurText = BlurText;
 
     /* ======================================================================
-       2. TRADUCTOR GLOBAL MULTI-IDIOMA (GOOGLE TRANSLATE)
+       2. TRADUCTOR GLOBAL MULTI-IDIOMA (GOOGLE TRANSLATE EN VIVO)
+       ----------------------------------------------------------------------
+       Carga el widget de Google Translate de forma asíncrona (oculto por CSS)
+       y lo controla desde el selector propio #alcoa-lang-select del header.
+       Persiste el idioma en la cookie `googtrans` y expone window.alcosaSetLanguage.
        ====================================================================== */
     (function initTranslator() {
         var DEFAULT_LANG = 'es';
         var SUPPORTED = ['es', 'en', 'pt', 'fr', 'de', 'it', 'ar', 'zh-CN', 'ja'];
         var COOKIE_NAME = 'googtrans';
 
+        // Escribe la cookie con y sin `domain` para cubrir tanto localhost como dominios corporativos
         function setLangCookie(lang) {
             var value = '/' + DEFAULT_LANG + '/' + lang;
             var expires = new Date(Date.now() + 365 * 864e5).toUTCString();
@@ -146,6 +193,12 @@
             document.cookie = COOKIE_NAME + '=;path=/;domain=' + location.hostname + ';expires=' + past;
         }
 
+        /**
+         * Aplica la traducción en caliente sobre el <select class="goog-te-combo"> inyectado
+         * por Google Translate. Al volver al idioma base ("es") recarga la página para limpiar
+         * el DOM modificado por Google. Si el widget aún no termina de cargar, reintenta
+         * hasta 25 veces (5 s) antes de recurrir a reload() leyendo la cookie ya guardada.
+         */
         function aplicarIdiomaEnVivo(lang) {
             if (lang === DEFAULT_LANG) {
                 clearLangCookie();
@@ -170,6 +223,7 @@
             combo.dispatchEvent(new Event('change'));
         }
 
+        // API pública invocada por #alcoa-lang-select (valida contra lista blanca SUPPORTED)
         window.alcosaSetLanguage = function (lang) {
             if (SUPPORTED.indexOf(lang) === -1) return;
             if (lang === DEFAULT_LANG) clearLangCookie();
@@ -177,6 +231,7 @@
             aplicarIdiomaEnVivo(lang);
         };
 
+        // Callback global exigido por el parámetro `?cb=googleTranslateElementInit`
         window.googleTranslateElementInit = function () {
             if (!window.google || !window.google.translate) return;
             if (!document.getElementById('google_translate_element')) {
@@ -201,6 +256,10 @@
 
     /* ======================================================================
        3. DESPLAZAMIENTO SUAVE DETERMINÍSTICO
+       ----------------------------------------------------------------------
+       Reemplaza el smooth scroll nativo con una animación rAF (ease-in-out cúbica)
+       cancelable inmediatamente al detectar rueda o toque del usuario, evitando
+       conflictos con el header auto-ocultable y las secciones .fold-reveal.
        ====================================================================== */
     var activeScrollRaf = null;
     function cancelSmoothScroll() {
@@ -212,6 +271,7 @@
     window.addEventListener('wheel', cancelSmoothScroll, { passive: true });
     window.addEventListener('touchstart', cancelSmoothScroll, { passive: true });
 
+    // Usa behavior: 'instant' para evitar que el navegador aplique suavizado doble sobre el rAF
     function setScrollYInstant(y) {
         try {
             window.scrollTo({ top: y, left: 0, behavior: 'instant' });
@@ -248,6 +308,12 @@
         activeScrollRaf = requestAnimationFrame(step);
     }
 
+    /**
+     * Desplaza hasta un elemento destino revelando previamente cualquier .fold-reveal
+     * involucrado (para que su transform inicial no distorsione getBoundingClientRect).
+     * Solo descuenta la altura del header al subir o cuando se fuerza (`forceHeaderOffset`),
+     * ya que al bajar el header se auto-oculta.
+     */
     function scrollToAnchorElement(targetElement, duration, forceHeaderOffset) {
         if (!targetElement) return;
         targetElement.classList.add('revealed');
@@ -266,6 +332,11 @@
         smoothScrollTo(Math.max(0, rawDest - offset), duration || 520);
     }
 
+    /**
+     * Vincula enlaces internos (#ancla) de forma idempotente (dataset.scrollBound).
+     * Soporta activación encadenada de pestañas de Empresa (data-tab-target) y filtros
+     * de catálogo (data-cat / data-category) en el mismo clic antes de hacer scroll.
+     */
     function bindSmoothScrollLinks(root) {
         $$('a[href*="#"], a.header-inicio-link', root || document).forEach(function (anchor) {
             if (anchor.dataset.scrollBound === '1') return;
@@ -273,6 +344,7 @@
 
             anchor.addEventListener('click', function (e) {
                 var rawHref = this.getAttribute('href') || '';
+                // En móvil (<= 992px) los encabezados de dropdown despliegan submenú, no navegan
                 if (this.classList.contains('nav-link-dropdown') && window.innerWidth <= 992) {
                     return;
                 }
@@ -299,6 +371,7 @@
                     return;
                 }
 
+                // Solo intercepta anclas pertenecientes a la ruta actual; si apuntan a otra página deja navegar
                 var hashIndex = rawHref.indexOf('#');
                 if (hashIndex === -1) return;
                 var linkPath = rawHref.slice(0, hashIndex);
@@ -326,12 +399,27 @@
 
     /* ======================================================================
        4. HEADER CORPORATIVO UNIFICADO Y FOOTER INSTITUCIONAL
+       ----------------------------------------------------------------------
+       Inyecta en cliente el header (barra de idiomas + navegación 3 zonas +
+       drawer móvil) y el footer en todas las vistas públicas, omitiendo páginas
+       de backoffice independientes.
+       NOTA DE SINCRONIZACIÓN: cualquier cambio de rutas, etiquetas o submenús en
+       renderHeader() / renderFooter() debe mantenerse alineado con el marcado
+       estático/fallback de index.html (y con los estilos del tema WordPress si
+       se portan cambios).
        ====================================================================== */
+    // Evita inyectar chrome público en paneles administrativos independientes
     function isStandaloneBackofficePage() {
         var p = (window.location.pathname || '').toLowerCase();
         return p.indexOf('redaccion') !== -1 || p.indexOf('contactos') !== -1;
     }
 
+    /**
+     * Renderiza el header corporativo en #site-header o #header-container,
+     * marca el ítem activo según window.location.pathname y monta el botón
+     * flotante de WhatsApp directamente en document.body (fuera del header para
+     * que su position:fixed no se vea afectado por el transform de auto-hide).
+     */
     function renderHeader() {
         if (isStandaloneBackofficePage()) return;
         var h = $('#site-header') || $('#header-container');
@@ -494,7 +582,13 @@
         initHeaderBehavior();
     }
 
+    /**
+     * Conecta de forma idempotente (banderas dataset.*Bound) la lógica interactiva
+     * del header: selector de idioma sincronizado con cookie googtrans, auto-hide
+     * con histéresis al hacer scroll, degradado #headerScrollFade y drawer móvil.
+     */
     function initHeaderBehavior() {
+        // Sincroniza el <select> visual con el idioma persistido en la cookie de Google Translate
         var select = $('#alcoa-lang-select');
         if (select && select.dataset.bound !== '1') {
             select.dataset.bound = '1';
@@ -514,6 +608,7 @@
                 headerContainer.dataset.scrollBound = '1';
                 var lastScrollY = window.pageYOffset || document.documentElement.scrollTop || 0;
                 var isHeaderHidden = false;
+                // Umbrales de histéresis (px) para evitar parpadeos en micro-desplazamientos
                 var DOWN_THRESHOLD = 6;
                 var UP_THRESHOLD = 4;
                 var HIDE_AFTER = 130;
@@ -538,6 +633,7 @@
                     var scrollY = Math.max(0, window.pageYOffset || document.documentElement.scrollTop || 0);
                     var mainNavEl = $('#mainNav');
 
+                    // Nunca ocultar el header mientras el drawer móvil esté abierto
                     if (mainNavEl && mainNavEl.classList.contains('active')) {
                         isHeaderHidden = false;
                         applyHeaderState(false, scrollY);
@@ -549,6 +645,7 @@
                     if (scrollY <= 40) {
                         isHeaderHidden = false;
                     } else if (delta > DOWN_THRESHOLD && scrollY > HIDE_AFTER) {
+                        // Protege dropdowns abiertos en escritorio si el usuario está pasando el cursor
                         var dropdownHovered = !!headerContainer.querySelector('.nav-item-has-dropdown:hover');
                         if (!dropdownHovered) {
                             isHeaderHidden = true;
@@ -651,6 +748,11 @@
         bindSmoothScrollLinks(headerContainer);
     }
 
+    /**
+     * Inyecta el footer institucional en #site-footer usando datos de C.contacto
+     * (con valores oficiales por defecto). Retorna temprano si ya existe un <footer>
+     * embebido en la página (ej. footer estático de respaldo en index.html).
+     */
     function renderFooter() {
         if (isStandaloneBackofficePage()) return;
         var f = $('#site-footer');
@@ -717,6 +819,12 @@
     /* ======================================================================
        5. INTERACTIVIDAD DEL HOME (BANNER ROTATIVO, TABS, PRODUCTOS, VIDEOS, FAQ)
        ====================================================================== */
+    /**
+     * Controla el slider principal del Hero en Home (.alcoa-hero):
+     * - Rotación automática cada 6 s pausable en hover y reiniciable al interactuar.
+     * - Sincroniza slide activo, indicadores y bloque de texto/CTA (#heroContent).
+     * - Soporta botones prev/next y gestos swipe táctiles (> 40 px).
+     */
     function initHeroSlider() {
         var heroSection = $('.alcoa-hero');
         if (!heroSection) return;
@@ -728,12 +836,14 @@
         var currentSlide = 0;
         var slideInterval = null;
 
+        // Metadatos emparejados por índice con las diapositivas .hero-slide del DOM
         var slideData = [
             { title: 'Laminación', text: 'Nuestros productos', cat: 'Laminación', link: '#productos' },
             { title: 'Fundición', text: 'Nuestros productos', cat: 'Fundición', link: '#productos' },
             { title: 'Extrusión', text: 'Nuestros productos', cat: 'Extrusión', link: '#productos' }
         ];
 
+        // Reemplaza el texto y CTA del slide activo y re-enlaza scroll suave + filtro de categoría
         function updateHeroContent(index) {
             if (!heroContent) return;
             var data = slideData[index] || slideData[0];
@@ -752,6 +862,7 @@
             }
         }
 
+        // Navegación circular con módulo seguro para índices negativos
         function showSlide(index) {
             if (!slides.length) return;
             currentSlide = (index + slides.length) % slides.length;
@@ -794,6 +905,10 @@
         }, { passive: true });
     }
 
+    /**
+     * Gestiona las pestañas de la sección Empresa y actualiza Misión/Visión
+     * desde contenido.json siempre que no sean marcadores con texto "PENDIENTE".
+     */
     function initEmpresaTabs() {
         var empresaTabs = $$('.empresa-tab-btn');
         var empresaPanes = $$('.empresa-tab-pane');
@@ -822,16 +937,26 @@
         }
     }
 
+    /**
+     * Controlador del Catálogo de Productos (Home y /productos.html):
+     * - Modal de Ficha Técnica (#productFichaPanel) con tabla de códigos y zoom.
+     * - Acción "Cotizar" que precarga el formulario de contacto y hace scroll suave.
+     * - Grilla ordenada completa (#catalogoOrderedGrid) con filtro por línea (?linea=)
+     *   y búsqueda full-text sobre nombre, especificaciones y códigos oficiales.
+     */
     function initProductosCatalogo() {
         var fichaPanel = $('#productFichaPanel');
         var fichaCloseBtn = $('#fichaCloseBtn');
         var fichaBtnCerrarFooter = $('#fichaBtnCerrarFooter');
         var fichaBtnCotizar = $('#fichaBtnCotizar');
 
+        // Reubica el modal como hijo directo de <body>: cualquier ancestro con CSS `transform`
+        // (como .fold-reveal) crea un nuevo containing block que rompe `position: fixed`.
         if (fichaPanel && fichaPanel.parentElement !== document.body) {
             document.body.appendChild(fichaPanel);
         }
 
+        // Respaldo embebido de los 2 productos destacados del Home por si contenido.json no cargó
         var defaultSpecs = {
             0: {
                 orden: 1,
@@ -881,6 +1006,10 @@
             document.body.style.overflow = '';
         }
 
+        /**
+         * Combina datos de C.productos[idx] con defaultSpecs, puebla el modal de ficha
+         * técnica (usando textContent y esc() en la tabla de códigos) y bloquea el scroll.
+         */
         function abrirFichaPorIndice(idx) {
             var prod = C.productos && C.productos[idx];
             var def = defaultSpecs[idx] || defaultSpecs[0];
@@ -995,6 +1124,10 @@
             }
         }
 
+        /**
+         * Preselecciona (o agrega dinámicamente) el producto en el formulario de contacto,
+         * rellena un mensaje base de cotización/registro y desplaza suavemente hacia él.
+         */
         function cotizarProducto(producto) {
             var interesSelect = $('#contacto-interes') || $('#interes');
             var comentarioArea = $('#contacto-comentario') || $('textarea[name="comentario"]');
@@ -1028,6 +1161,7 @@
             }
         }
 
+        // Enlace idempotente para tarjetas estáticas (Home) y re-renderizadas (/productos.html)
         function bindProductActionButtons(root) {
             $$('.btn-catalog-ficha', root || document).forEach(function (btn) {
                 if (btn.dataset.fichaBound === '1') return;
@@ -1196,6 +1330,7 @@
         }
     }
 
+    // Acordeón exclusivo de Preguntas Frecuentes (solo una respuesta abierta a la vez)
     function initFAQ() {
         var faqItems = $$('.faq-item');
         faqItems.forEach(function (item) {
@@ -1210,6 +1345,11 @@
         });
     }
 
+    /**
+     * Visor modal de videos de procesos productivos (#videoPlayerPanel).
+     * Se mueve a document.body para evitar conflicto de `position: fixed` con .fold-reveal.
+     * Al cerrar vacía el contenedor multimedia para detener audio/reproducción inmediatamente.
+     */
     function initGaleriaVideos() {
         var panel = $('#videoPlayerPanel');
         var closeBtn = $('#videoPanelCloseBtn');
@@ -1285,6 +1425,14 @@
         });
     }
 
+    /**
+     * Controlador integral de Galería para /galeria.html y la vista en /index.html#galeria:
+     * - Unifica el lightbox en alta resolución (#galeriaLightboxModal, movido a <body>)
+     *   con zoom 1:1 a resolución nativa, tira de miniaturas y navegación por teclado.
+     * - Renderiza la serie fotográfica de Colada Continua, la grilla clasificada con
+     *   filtros por query params (?tipo= / ?cat=) + búsqueda, y el carrusel Coverflow 3D
+     *   en el Home (más respaldo legacy #homeColadaGrid).
+     */
     function initPaginaGaleria() {
         var fotosGrid = $('#galeriaFotosGrid');
         var coladaGrid = $('#galeriaColadaGrid');
@@ -1340,6 +1488,7 @@
             { id: 'soc-3', categoria: 'Compromiso Social', titulo: 'Jornadas de Atención Social y Bienestar Integral', desc: 'Despliegue de salud, recreación y dotación de ayudas técnicas para trabajadores y comunidades de Guayana.', imagen: '/assets/img/galeria/social-jornada.jpg' }
         ];
 
+        // Prioriza listas de contenido.json y cae a arreglos embebidos si aún no hay datos
         var coladaList = (Array.isArray(C.galeria_colada_continua) && C.galeria_colada_continua.length) ? C.galeria_colada_continua : defaultColadaFotos;
         var fotosList = (Array.isArray(C.galeria_fotos) && C.galeria_fotos.length) ? C.galeria_fotos : defaultFotos;
         var activeFilter = 'all';
@@ -1366,7 +1515,8 @@
             } catch (e) {}
         }
 
-        // Lightbox de fotografías en alta resolución (unificado para Colada Continua y Galería General)
+        // Lightbox de fotografías en alta resolución (unificado para Colada Continua y Galería General).
+        // Se adjunta a document.body para no heredar containing block de ancestros con transform.
         var lbModal = $('#galeriaLightboxModal');
         if (lbModal && lbModal.parentElement !== document.body) {
             document.body.appendChild(lbModal);
@@ -1388,6 +1538,7 @@
         var currentPhotoIndex = 0;
         var isNativeZoom = false;
 
+        // Alterna modo 1:1 (resolución original con scroll interno) vs ajuste a pantalla
         function setLightboxNativeZoom(enabled) {
             isNativeZoom = !!enabled;
             if (lbStage) {
@@ -1427,6 +1578,7 @@
             });
         }
 
+        // Renderiza la tira inferior de miniaturas del lightbox y centra la activa en scroll horizontal
         function renderLightboxThumbs() {
             if (!lbThumbs) return;
             if (!activeLightboxList || activeLightboxList.length <= 1) {
@@ -1457,6 +1609,10 @@
             }
         }
 
+        /**
+         * Abre o navega el lightbox circularmente sobre `listaOverride` (o la colección activa),
+         * reinicia zoom 1:1, actualiza badge de resolución real y bloquea el scroll del fondo.
+         */
         function mostrarFotoLightbox(idx, listaOverride) {
             if (Array.isArray(listaOverride) && listaOverride.length) {
                 activeLightboxList = listaOverride;
@@ -1579,6 +1735,7 @@
 
                     var cfCards = $$('.galeria-coverflow-card', cfTrack);
 
+                    // Fuerza un reflow (offsetWidth) tras resetear a 0% para reiniciar la transición CSS lineal
                     function restartProgressBar() {
                         if (!cfProgressBar) return;
                         cfProgressBar.style.transition = 'none';
@@ -1589,6 +1746,11 @@
                         cfProgressBar.style.width = '100%';
                     }
 
+                    /**
+                     * Calcula el desplazamiento circular más corto (`diff`) respecto a la tarjeta activa
+                     * y publica `data-offset` (-3..+3, 'far-left', 'far-right') para que CSS posicione
+                     * el abanico 3D. Limita tabIndex a las tarjetas visibles para navegación por teclado.
+                     */
                     function renderCoverflowState(index) {
                         cfActive = ((index % totalFotos) + totalFotos) % totalFotos;
                         var half = Math.floor(totalFotos / 2);
@@ -1863,8 +2025,19 @@
     }
 
     /* ======================================================================
-       6. PULSO INDUSTRIAL CVG ALCASA (TOP 10 NOTICIAS CON MINIATURA, RESUMEN, FECHA Y HORA)
+       6. PULSO INDUSTRIAL CVG ALCASA (PRENSA, FILTROS, DETALLE Y FALLBACKS)
+       ----------------------------------------------------------------------
+       Soporta tanto el bloque compacto de noticias del Home (data-max="10")
+       como el portal paginado y filtrable de /prensa.html (data-paginated="true").
+       Estrategia de carga con resiliencia en 3 niveles:
+       1) API PHP (/api/noticias.php) con paginación y filtros en servidor
+       2) Respaldo estático (/data/noticias.json) cuando PHP no responde/no corre
+       3) Iframe de respaldo (#prensaIframeFallback -> /minimal.html) si no hay datos
        ====================================================================== */
+    /**
+     * Normaliza fecha (dd/mm/yyyy con ceros) y convierte hora 24h a 12h (a.m./p.m.)
+     * admitiendo tanto campos separados como una cadena compuesta "fecha hora".
+     */
     function separarFechaHora(fechaRaw, fechaSoloRaw, horaSoloRaw) {
         var fechaSolo = (fechaSoloRaw || '').trim();
         var horaSolo = (horaSoloRaw || '').trim();
@@ -1900,6 +2073,13 @@
         };
     }
 
+    /**
+     * Adaptador de esquema tolerante para noticias provenientes de /api/noticias.php,
+     * /data/noticias.json o feeds externos heredados:
+     * - Mapea alias de propiedades (titulo/title, resumen/descripcion/extracto, etc.).
+     * - Decodifica \uXXXX, aplica normalizarCVG() y limita la galería a 20 imágenes.
+     * - Asigna una imagen de respaldo determinista (fallbackImgs[idx % length]) si falta foto.
+     */
     function normNoticia(n, idx) {
         var pick = function (ks) {
             for (var i = 0; i < ks.length; i++) {
@@ -1970,6 +2150,10 @@
 
     var prensaAuthUser = null;
 
+    /**
+     * Genera el HTML de una tarjeta horizontal de noticia con mini-carrusel de hasta
+     * 20 imágenes (la primera con loading="eager" y el resto lazy) y escape XSS vía esc().
+     */
     function renderCardNoticia(n, idx) {
         var defFallback = '/assets/img/noticias/noticia-761.jpg';
         var imgs = (Array.isArray(n.imagenes) && n.imagenes.length) ? n.imagenes.slice(0, 20) : [{ url: n.imagen || defFallback, pie: '' }];
@@ -2008,6 +2192,12 @@
             '</article>';
     }
 
+    /**
+     * Controlador de la sección de Prensa y Noticias (#prensaNoticiasGrid / #noticias):
+     * - Orquesta paginación (?page= sincronizado con history.pushState), filtros de búsqueda
+     *   (texto, fecha, mes, año), vista rápida en modal (#noticiaDetailPanel) y autocarrusel.
+     * - Reubica #noticiaDetailPanel en document.body para no chocar con transforms en .fold-reveal.
+     */
     function initNoticias() {
         var gridEl = $('#prensaNoticiasGrid') || $('#noticias');
         if (!gridEl) return;
@@ -2022,6 +2212,7 @@
         var paginationBar = $('#prensaPaginationBar');
         var isPaginatedMode = gridEl.getAttribute('data-paginated') === 'true';
 
+        // Adjunta el modal de detalle directo al <body> para preservar position: fixed real
         if (detailPanel && detailPanel.parentElement !== document.body) {
             document.body.appendChild(detailPanel);
         }
@@ -2123,6 +2314,12 @@
             }
         }
 
+        /**
+         * Obtiene el listado de noticias aplicando la cadena de respaldo:
+         * CFG.noticias (PHP) -> CFG.respaldo (JSON estático, con paginación simulada de 10/pág)
+         * -> iframe de respaldo (/minimal.html) si ambos orígenes fallan o llegan vacíos.
+         * @param {boolean} forzarSinCache Agrega ?nocache=<timestamp> para saltar caché del backend.
+         */
         function cargarListaNoticias(forzarSinCache) {
             if (isPaginatedMode) {
                 var fAct = obtenerFiltrosActivos();
@@ -2258,6 +2455,10 @@
             document.body.style.overflow = '';
         }
 
+        /**
+         * Abre el modal de vista rápida sincronizado en el mismo slide que mostraba
+         * la tarjeta, poblando categoría, fecha/hora, cuerpo completo y enlace externo.
+         */
         function abrirDetalleNoticia(idx, startSlide) {
             var n = todas[idx];
             if (!n || !detailPanel) return;
@@ -2347,6 +2548,7 @@
             detailPanel.addEventListener('mouseleave', function () { detailPanel.dataset.hovered = '0'; });
         }
 
+        // Enlaza eventos de tarjetas recién pintadas (pausa hover, carrusel, vista rápida y borrado admin)
         function bindNoticiaEvents() {
             $$('.prensa-api-card', gridEl).forEach(function (card) {
                 if (card.dataset.hoverBound === '1') return;
@@ -2504,6 +2706,10 @@
 
     /* ======================================================================
        7. FORMULARIOS BACKEND PHP (CONTACTO Y POSTULACIÓN DE CV)
+       ----------------------------------------------------------------------
+       Envíos asíncronos mediante fetch() + FormData con validaciones en cliente
+       (campos requeridos y tope de 10 MB para adjuntos de CV), prevención de doble
+       envío deshabilitando el botón submit y mensajes de estado vía textContent.
        ====================================================================== */
     function initFormularios() {
         // 7.1 Formulario de Contacto (/api/contacto.php)
@@ -2514,6 +2720,7 @@
 
             formContacto.addEventListener('submit', function (e) {
                 e.preventDefault();
+                // Validación mínima en cliente; la sanitización y persistencia se refuerzan en PHP
                 if (!formContacto.nombre.value.trim() || !formContacto.correo.value.trim()) {
                     if (msgContacto) {
                         msgContacto.textContent = 'Por favor completa los campos obligatorios (*).';
@@ -2630,6 +2837,7 @@
                     msgCV.className = 'contacto-mensaje';
                 }
 
+                // Normaliza metadatos de postulación para compatibilidad con el registro unificado del backend
                 var fd = new FormData(formCV);
                 var nombreVal = (formCV.nombre && formCV.nombre.value || '').trim();
                 var cedulaVal = (formCV.cedula && formCV.cedula.value || '').trim();
@@ -2678,6 +2886,11 @@
     /* ======================================================================
        8. INTERSECTION OBSERVER PARA SECCIONES (.fold-reveal) E INICIO GLOBAL
        ====================================================================== */
+    /**
+     * Revela progresivamente las secciones .fold-reveal al entrar en pantalla
+     * y encadena la animación de los .blur-text contenidos. Si el navegador no
+     * soporta IntersectionObserver, muestra todas las secciones de inmediato.
+     */
     function initFoldReveal() {
         var foldElements = $$('.fold-reveal');
         if ('IntersectionObserver' in window && foldElements.length > 0) {
@@ -2702,6 +2915,16 @@
         }
     }
 
+    /**
+     * Orquestador principal de arranque del portal:
+     * 1. Primer pintado inmediato de header y footer sin bloquear por red.
+     * 2. Carga /data/contenido.json en `C` (ante error continúa con {} y fallbacks embebidos).
+     * 3. Inicializa todos los módulos de página (cada init* sale temprano si no aplica
+     *    a la vista actual) y conecta enlaces de scroll suave.
+     * 4. Si la URL incluye #hash, corrige el posicionamiento en dos pasos (rAF + 450 ms)
+     *    para absorber shifts de layout por carga asíncrona, cancelando el segundo si el
+     *    usuario ya interactuó manualmente.
+     */
     function boot() {
         renderHeader();
         renderFooter();
@@ -2750,6 +2973,7 @@
             });
     }
 
+    // Dispara boot() respetando scripts cargados de forma diferida o dinámica
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', boot);
     } else {

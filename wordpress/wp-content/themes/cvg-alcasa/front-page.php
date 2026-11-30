@@ -1,6 +1,31 @@
 <?php
 /**
- * Plantilla de Página Principal del portal CVG Alcasa v2.
+ * Plantilla de Página Principal del portal CVG Alcasa v2 (`front-page.php`).
+ *
+ * Rol en la jerarquía de WordPress y equivalencia:
+ * - Tiene prioridad sobre `home.php` e `index.php` para la portada del sitio
+ *   (`is_front_page()` devuelve `true` y `cvg_alcasa_body_id()` emite `id="inicio"`).
+ * - Replica 1:1 el `index.html` del portal raíz estático, reemplazando rutas
+ *   relativas de medios y enlaces internos por `cvg_alcasa_media_url()` y
+ *   `cvg_alcasa_page_url()` (todos escapados con `esc_url()`).
+ *
+ * Arquitectura híbrida (SSR + hidratación por `app.js` usando `window.ALCASA_WP`):
+ * 1. Contenido institucional y catálogo (`ALCASA_WP.contenidoUrl` -> REST
+ *    `/wp-json/alcasa/v1/contenido` o fallback `/alcasa-data/contenido.json`):
+ *    - Hidrata `#empresa-txt`, `#mision`, `#vision` (con textos SSR como respaldo).
+ *    - Alimenta el modal `#productFichaPanel` (`#fichaTablaCodigosWrap`) a partir
+ *      de `data-product-index` en los botones `.btn-catalog-ficha`.
+ *    - Renderiza el carrusel Coverflow `#homeGaleriaCoverflow` (`#homeGaleriaTrack`)
+ *      y el lightbox fotográfico `#galeriaLightboxModal`.
+ * 2. Pulso Industrial (`ALCASA_WP.noticiasUrl` -> `/wp-json/alcasa/v1/noticias`
+ *    con respaldo `noticias.json` e iframe `#prensaIframeFallback` hacia `page-periodico.php`):
+ *    - Puebla `#prensaNoticiasGrid` (`data-max="10"`) y el modal `#noticiaDetailPanel`.
+ * 3. Formularios transaccionales (interceptados por `app.js` con header `X-WP-Nonce`):
+ *    - `#formPostulacionCV` -> POST multipart a `ALCASA_WP.cvUrl` (`/alcasa/v1/cv`).
+ *      El atributo `action="/api/cv.php"` se mantiene por compatibilidad heredada.
+ *    - `#formContacto` -> POST JSON a `ALCASA_WP.contactoUrl` (`/alcasa/v1/contacto`).
+ * 4. Reproductor de videos (`#videoPlayerPanel`): se nutre de los atributos
+ *    `data-video-*` declarados en las tarjetas `.btn-ver-video`.
  *
  * @package CVG_Alcasa
  */
@@ -11,6 +36,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 get_header();
 ?>
+<?php // Slider principal: slides con imágenes portables controlados por app.js (#heroSlider, #heroPrevBtn, #heroNextBtn). ?>
 <section class="alcoa-hero" aria-label="Banner Principal">
             <div class="hero-slider" id="heroSlider">
                 <div
@@ -693,6 +719,13 @@ get_header();
                     </div>
                 </div>
 
+                <?php
+                /*
+                 * Contenedor hidratado por app.js: consulta primero ALCASA_WP.noticiasUrl
+                 * (/wp-json/alcasa/v1/noticias), degrada a noticiasFallbackUrl (noticias.json)
+                 * y, si todo falla, activa el iframe diferido #prensaIframeFallback.
+                 */
+                ?>
                 <!-- Contenedor dinámico donde se renderizan las 10 noticias más importantes (1 Destacada + 9 en Grilla 3x3) -->
                 <div id="prensaNoticiasContainer">
                     <div class="prensa-layout-wrapper" id="prensaNoticiasGrid" data-max="10"></div>
@@ -756,6 +789,13 @@ get_header();
                             vacante.
                         </p>
 
+                        <?php
+                        /*
+                         * En WordPress app.js intercepta el submit y envía FormData a ALCASA_WP.cvUrl
+                         * (/wp-json/alcasa/v1/cv) con X-WP-Nonce; action="/api/cv.php" se mantiene
+                         * únicamente por paridad con el portal estático raíz.
+                         */
+                        ?>
                         <form
                             id="formPostulacionCV"
                             class="cv-form"
@@ -1606,6 +1646,7 @@ get_header();
                             </p>
                         </div>
 
+                        <?php // Interceptado por app.js: envía JSON a ALCASA_WP.contactoUrl (/alcasa/v1/contacto) con X-WP-Nonce. ?>
                         <form id="formContacto" class="contacto-form" autocomplete="off">
                             <div class="contacto-row">
                                 <div class="contacto-field">

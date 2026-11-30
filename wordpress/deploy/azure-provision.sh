@@ -1,22 +1,42 @@
 #!/usr/bin/env bash
-# Aprovisiona desde cero la infraestructura recomendada en Microsoft Azure (idempotente):
-#   - Resource Group
-#   - Azure Database for MySQL (Flexible Server) + base de datos WordPress
-#   - Azure Storage Account + contenedor público de solo lectura para media (Blob Storage)
-#   - Azure App Service Plan (Linux) + Web App PHP 8.2 + Slot 'staging'
-#   - App Settings seguras (sin credenciales hardcodeadas en el repositorio)
+# ==============================================================================
+# Aprovisionamiento de infraestructura en Microsoft Azure — CVG Alcasa WordPress
+# ==============================================================================
+# Propósito:
+#   Crea y configura de forma idempotente toda la infraestructura cloud necesaria:
+#     1. Resource Group
+#     2. Azure Database for MySQL (Flexible Server) + base de datos utf8mb4
+#     3. Azure Storage Account (StorageV2) + contenedor público de solo lectura (Blob)
+#     4. Azure App Service Plan (Linux) + Web App PHP 8.2 con HTTPS forzado
+#     5. App Settings de conexión, rutas privadas y variables institucionales
+#     6. Deployment Slot 'staging' (si el SKU contratado lo soporta, S1+)
 #
-# Requisito previo en Ubuntu:
+# Prerrequisitos:
+#   - Azure CLI (`az`) y `openssl` instalados en Ubuntu.
+#   - Sesión autenticada (`az login`) con permisos de Contributor en la suscripción.
+#   - Archivo local `wordpress/deploy/azure.env` creado desde `azure.env.example`.
+#
+# Uso:
 #   az login
 #   cp wordpress/deploy/azure.env.example wordpress/deploy/azure.env
 #   nano wordpress/deploy/azure.env
 #   ./wordpress/deploy/azure-provision.sh
+#
+# Efecto y riesgos:
+#   - Crea recursos facturables en Azure si aún no existen.
+#   - Si `AZURE_MYSQL_ADMIN_PASSWORD` está vacía, genera una clave aleatoria y
+#     sobrescribe esa línea en `azure.env` aplicando permisos 600.
+#   - Reejecutar el script es seguro: verifica existencia antes de crear recursos
+#     y actualiza App Settings/HTTPS sin destruir datos existentes.
+# ==============================================================================
 
+# Modo estricto: aborta ante cualquier error (-e), variable indefinida (-u) o fallo en pipes.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${SCRIPT_DIR}/azure.env"
 
+# --- Validación de prerrequisitos locales y carga de configuración ---
 if ! command -v az >/dev/null 2>&1; then
     echo "ERROR: Azure CLI ('az') no está instalado en este equipo Ubuntu." >&2
     echo "Instálalo con: curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash" >&2
@@ -30,11 +50,13 @@ if [ ! -f "${ENV_FILE}" ]; then
     exit 1
 fi
 
+# `set -a` exporta automáticamente las variables definidas en azure.env a este subshell.
 set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 set +a
 
+# Verifica sesión activa en Azure y fija la suscripción objetivo si fue especificada.
 if ! az account show >/dev/null 2>&1; then
     echo "ERROR: No hay sesión activa en Azure CLI. Ejecuta primero: az login" >&2
     exit 1
@@ -44,6 +66,8 @@ if [ -n "${AZURE_SUBSCRIPTION_ID:-}" ]; then
     az account set --subscription "${AZURE_SUBSCRIPTION_ID}"
 fi
 
+# Generación automática de clave fuerte para MySQL Flexible Server si no se definió manualmente.
+# El sufijo `A9#` asegura cumplimiento de complejidad (mayúscula, dígito y símbolo) exigido por Azure.
 if [ -z "${AZURE_MYSQL_ADMIN_PASSWORD:-}" ]; then
     AZURE_MYSQL_ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9@#%_' | head -c 22)A9#"
     sed -i "s|^AZURE_MYSQL_ADMIN_PASSWORD=.*|AZURE_MYSQL_ADMIN_PASSWORD=\"${AZURE_MYSQL_ADMIN_PASSWORD}\"|" "${ENV_FILE}"
@@ -51,12 +75,16 @@ if [ -z "${AZURE_MYSQL_ADMIN_PASSWORD:-}" ]; then
     echo "Generada clave segura para MySQL Flexible Server y guardada en wordpress/deploy/azure.env (permisos 600)."
 fi
 
+# --- Etapa 1/6: Resource Group contenedor (operación nativa idempotente en Azure CLI) ---
 echo "1/6 Creando/verificando Resource Group (${AZURE_RESOURCE_GROUP}) en ${AZURE_LOCATION}..."
 az group create \
     --name "${AZURE_RESOURCE_GROUP}" \
     --location "${AZURE_LOCATION}" \
     --output none
 
+# --- Etapa 2/6: Azure Database for MySQL Flexible Server y base de datos WordPress ---
+# `--public-access 0.0.0.0` equivale en Azure a "Permitir acceso desde servicios de Azure"
+# (necesario para que App Service se conecte sin VNet privada; en hardening futuro migrar a Private Endpoint).
 echo "2/6 Creando/verificando Azure Database for MySQL Flexible Server (${AZURE_MYSQL_SERVER})..."
 if ! az mysql flexible-server show --resource-group "${AZURE_RESOURCE_GROUP}" --name "${AZURE_MYSQL_SERVER}" >/dev/null 2>&1; then
     az mysql flexible-server create \
@@ -74,6 +102,7 @@ if ! az mysql flexible-server show --resource-group "${AZURE_RESOURCE_GROUP}" --
         --output none
 fi
 
+# Crea/asegura la base de datos de WordPress con soporte completo Unicode (utf8mb4).
 az mysql flexible-server db create \
     --resource-group "${AZURE_RESOURCE_GROUP}" \
     --server-name "${AZURE_MYSQL_SERVER}" \
@@ -84,6 +113,8 @@ az mysql flexible-server db create \
 
 MYSQL_HOST="${AZURE_MYSQL_SERVER}.mysql.database.azure.com"
 
+# --- Etapa 3/6: Azure Blob Storage para media estática (~174 MB) ---
+# Separar imágenes/videos/PDFs en Blob Storage reduce el tamaño del ZIP de despliegue y la carga sobre PHP.
 echo "3/6 Creando/verificando Storage Account (${AZURE_STORAGE_ACCOUNT}) para media..."
 if ! az storage account show --resource-group "${AZURE_RESOURCE_GROUP}" --name "${AZURE_STORAGE_ACCOUNT}" >/dev/null 2>&1; then
     az storage account create \
@@ -96,6 +127,8 @@ if ! az storage account show --resource-group "${AZURE_RESOURCE_GROUP}" --name "
         --output none
 fi
 
+# `--public-access blob` permite lectura anónima directa a cada archivo por URL exacta,
+# pero impide listar el contenido completo del contenedor.
 STORAGE_KEY="$(az storage account keys list --resource-group "${AZURE_RESOURCE_GROUP}" --account-name "${AZURE_STORAGE_ACCOUNT}" --query '[0].value' -o tsv)"
 az storage container create \
     --name "${AZURE_STORAGE_CONTAINER}" \
@@ -106,6 +139,7 @@ az storage container create \
 
 MEDIA_BASE_URL="https://${AZURE_STORAGE_ACCOUNT}.blob.core.windows.net/${AZURE_STORAGE_CONTAINER}"
 
+# --- Etapa 4/6: App Service Plan (Linux) + Web App PHP 8.2 ---
 echo "4/6 Creando/verificando App Service Plan Linux (${AZURE_APP_PLAN}) y Web App (${AZURE_WEBAPP_NAME})..."
 if ! az appservice plan show --resource-group "${AZURE_RESOURCE_GROUP}" --name "${AZURE_APP_PLAN}" >/dev/null 2>&1; then
     az appservice plan create \
@@ -126,12 +160,16 @@ if ! az webapp show --resource-group "${AZURE_RESOURCE_GROUP}" --name "${AZURE_W
         --output none
 fi
 
+# Fuerza redirección HTTP -> HTTPS en el borde de App Service.
 az webapp update \
     --resource-group "${AZURE_RESOURCE_GROUP}" \
     --name "${AZURE_WEBAPP_NAME}" \
     --https-only true \
     --output none
 
+# --- Etapa 5/6: Inyección de App Settings (variables de entorno en runtime PHP) ---
+# - ALCASA_PRIVATE_STORAGE apunta fuera de `/home/site/wwwroot` para evitar descarga HTTP de CVs.
+# - PHP_INI_SCAN_DIR agrega `/home/site/ini` para cargar límites personalizados (ej. uploads.ini).
 echo "5/6 Configurando App Settings y variables de entorno de CVG Alcasa..."
 az webapp config appsettings set \
     --resource-group "${AZURE_RESOURCE_GROUP}" \
@@ -153,6 +191,9 @@ az webapp config appsettings set \
         PHP_INI_SCAN_DIR="/usr/local/etc/php/conf.d:/home/site/ini" \
     --output none
 
+# --- Etapa 6/6: Deployment Slot 'staging' (opcional según SKU del App Service Plan) ---
+# Los planes Basic (B1/B2/B3) no incluyen slots; el fallo se captura de forma no fatal
+# para continuar permitiendo despliegues directos a producción.
 echo "6/6 Verificando slot de staging (${AZURE_STAGING_SLOT}) si el plan lo soporta..."
 if az webapp deployment slot list --resource-group "${AZURE_RESOURCE_GROUP}" --name "${AZURE_WEBAPP_NAME}" >/dev/null 2>&1; then
     az webapp deployment slot create \

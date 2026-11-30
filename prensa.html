@@ -1,4 +1,15 @@
 <!DOCTYPE html>
+<!--
+    Vista: Pulso Industrial CVG Alcasa / Sala de Prensa Pública (/prensa.html)
+    Responsabilidad: Mostrar el feed público paginado de noticias oficiales y vista previa modal
+    sin exponer controles administrativos ni formularios de autenticación.
+    Modo de operación: Híbrido (consulta /api/noticias.php cuando hay backend PHP; degrada a
+    /data/noticias.json en modo estático y, en última instancia, activa el iframe de /minimal.html).
+    Dependencias principales:
+      · CSS: /assets/css/main.css?v=2026w, Google Fonts (Inter) y Font Awesome 6.4
+      · JS: /assets/js/app.js?v=2026y (monta header/footer, carga noticias, paginación y modal)
+      · Datos/API: /api/noticias.php (primario), /data/noticias.json (respaldo) y /minimal.html (fallback iframe)
+-->
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -13,12 +24,13 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Hoja de estilos principal con cache-busting (?v=) -->
     <link rel="stylesheet" href="/assets/css/main.css?v=2026w">
 </head>
 <body>
 
     <!-- =========================================
-         HEADER CORPORATIVO (Renderizado por /assets/js/app.js)
+         HEADER CORPORATIVO (Punto de montaje inyectado por /assets/js/app.js)
          ========================================= -->
     <div id="site-header"></div>
 
@@ -43,7 +55,7 @@
                     </a>
                 </p>
 
-                <!-- Barra de Estado de Noticias (Sin sección de inicio de sesión) -->
+                <!-- Barra de estado de sincronización: app.js actualiza #prensaApiCounter con el conteo y fuente activa -->
                 <div class="prensa-toolbar-row">
                     <div class="prensa-api-status" id="prensaApiCounter" style="margin: 0; width: 100%;">
                         <i class="fas fa-spinner fa-spin" style="color: var(--alcasa-accent);"></i>
@@ -51,7 +63,7 @@
                     </div>
                 </div>
 
-                <!-- Ventana Flotante (Modal) de Vista Previa de Noticia -->
+                <!-- Modal accesible de vista rápida: los IDs #noticiaDetail* son poblados por app.js al abrir una tarjeta -->
                 <div class="ficha-modal-backdrop" id="noticiaDetailPanel" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="noticiaDetailTitle">
                     <div class="ficha-modal-dialog noticia-modal-dialog">
                         <div class="ficha-header">
@@ -88,13 +100,13 @@
                     </div>
                 </div>
 
-                <!-- Listado de Noticias Oficiales -->
+                <!-- Punto de montaje del listado: app.js lee data-max="10" y data-paginated="true" para habilitar paginación -->
                 <div class="prensa-layout-wrapper" id="noticias" data-max="10" data-paginated="true"></div>
 
-                <!-- Paginación de Noticias (Sincronizada con http://alcasa.com.ve:5001/?page=1) -->
+                <!-- Controles de paginación generados por app.js (ocultos hasta recibir total_pages > 1) -->
                 <div class="prensa-pagination-bar" id="prensaPaginationBar" style="display: none;"></div>
 
-                <!-- Botón para cargar más noticias o volver al inicio -->
+                <!-- Acciones inferiores: #mas permanece hidden y solo se muestra si hay archivo adicional en modo no paginado -->
                 <div style="display: flex; justify-content: center; gap: 16px; flex-wrap: wrap; margin-top: 24px;">
                     <button class="btn-outline-corp" id="mas" hidden>
                         <i class="fas fa-plus-circle"></i> Ver archivo adicional de noticias
@@ -104,7 +116,7 @@
                     </a>
                 </div>
 
-                <!-- Contenedor de iframe de fallback si la API no responde -->
+                <!-- Respaldo embebido diferido: usa data-src para no cargar /minimal.html salvo que fallen API y JSON local -->
                 <div class="prensa-iframe-fallback" id="prensaIframeFallback">
                     <iframe data-src="/minimal.html" id="prensaIframeEl" title="Periódico Digital de CVG Alcasa"></iframe>
                 </div>
@@ -113,10 +125,11 @@
     </main>
 
     <!-- =========================================
-         FOOTER CORPORATIVO (Renderizado por /assets/js/app.js)
+         FOOTER CORPORATIVO (Punto de montaje inyectado por /assets/js/app.js)
          ========================================= -->
     <div id="site-footer"></div>
 
+    <!-- Script principal con cache-busting (?v=) -->
     <script src="/assets/js/app.js?v=2026y"></script>
 </body>
 </html>

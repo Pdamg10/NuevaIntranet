@@ -4,6 +4,24 @@
  *
  * Videos institucionales, Serie Colada Continua y Archivo Fotográfico con Lightbox 1:1.
  *
+ * Jerarquía WP y equivalencia:
+ * - Plantilla dedicada (`page-galeria.php`); al estar asignada en wp-admin,
+ *   `cvg_alcasa_body_id()` emite `id="pagina-galeria"` y activa la inicialización
+ *   del módulo de galería completa en `app.js`.
+ * - Equivale a `galeria.html` del portal raíz estático.
+ *
+ * Flujo de datos y contenedores DOM consumidos por `app.js`:
+ * - Videos institucionales (`#galeriaVideosList`): las 4 tarjetas vienen en el
+ *   markup PHP con atributos `data-video-*` y URLs escapadas vía `cvg_alcasa_media_url()`;
+ *   al pulsar `.btn-ver-video`, `app.js` inyecta el `<video>` en `#videoPlayerPanel`.
+ * - Series fotográficas dinámicas desde `ALCASA_WP.contenidoUrl` (REST `/alcasa/v1/contenido`
+ *   o respaldo `/alcasa-data/contenido.json`):
+ *     * `#galeriaColadaGrid` <- clave `galeria_colada_continua` (serie 3x3).
+ *     * `#galeriaFotosGrid`  <- clave `galeria_fotos` (archivo clasificado por área).
+ * - Lightbox `#galeriaLightboxModal`: navega entre imágenes, genera miniaturas en
+ *   `#lightboxThumbs` y soporta alternancia de resolución nativa 1:1 (`#lightboxNativeZoomBtn`).
+ * - Soporta parámetros de URL `?tipo=videos` y `?cat=...` enlazados desde `header.php`.
+ *
  * @package CVG_Alcasa
  */
 

@@ -11,3 +11,20 @@ License: GNU General Public License v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 Text Domain: cvg-alcasa
 */
+
+/*
+ * Arquitectura de hojas de estilo del tema CVG Alcasa v2
+ * ---------------------------------------------------------------------------
+ * 1. Este archivo cumple exclusivamente el requisito de cabecera de WordPress
+ *    para registrar e identificar el tema en Apariencia -> Temas; NO se encola
+ *    en el frontend ni debe acumular reglas de presentación.
+ * 2. Los estilos reales residen en assets/css/ y se cargan condicionalmente
+ *    desde functions.php (cvg_alcasa_enqueue_assets) con cache-busting por
+ *    filemtime():
+ *      - assets/css/main.css        : estilos base del portal institucional.
+ *      - assets/css/periodico.css   : plantilla autónoma Periódico Digital.
+ *      - assets/css/cumpleanos.css  : módulo Nuestros Cumpleañeros y tarjeta.
+ * 3. Separación de responsabilidades: este tema implementa solo la capa de
+ *    presentación (equivalente al portal raíz estático). Las tablas MySQL,
+ *    formularios y endpoints REST (alcasa/v1) viven en el plugin cvg-alcasa-core.
+ */

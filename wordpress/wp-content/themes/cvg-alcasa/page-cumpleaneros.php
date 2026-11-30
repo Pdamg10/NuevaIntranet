@@ -4,6 +4,24 @@
  *
  * Directorio de cumpleaños del personal de CVG Alcasa con tarjeta descargable PNG/PDF.
  *
+ * Jerarquía WP, assets condicionales y equivalencia:
+ * - Equivale a `sitio/Empresa/CA/index.html` del portal raíz estático.
+ * - Al estar asignada esta plantilla en wp-admin, `cvg_alcasa_body_id()` emite
+ *   `id="pagina-cumpleanos"` y `functions.php` encola adicionalmente `cumpleanos.css`,
+ *   `canvas-confetti` y `cumpleanos.js` (dependiendo de `cvg-alcasa-app`).
+ *
+ * Flujo de datos y contenedores DOM consumidos por `cumpleanos.js`:
+ * - Nómina de personal: consultada desde `ALCASA_WP.cumpleanerosDataUrl`
+ *   (`/wp-json/alcasa/v1/cumpleaneros` cuando `cvg-alcasa-core` está activo, o
+ *   respaldo `/alcasa-data/cumpleaneros.json`). Las fotos del personal se resuelven
+ *   bajo `ALCASA_WP.mediaBaseUrl`.
+ * - Filtros y listado: `#cumple-dia`, `#cumple-mes`, `#cumple-consultar`, banner
+ *   `#cumple-mensaje` (`#cumple-titulo`, `#cumple-texto`) y grilla `#cumple-grid`.
+ * - Modal de tarjeta descargable (`#cumple-modal` / `#cumple-tarjeta`): utiliza el
+ *   fondo corporativo `plantilla-cumpleanos.png` (vía `cvg_alcasa_media_url()`),
+ *   puebla `#ct-foto`, `#ct-nombre`, `#ct-ficha`, `#ct-depto`, `#ct-gcia`, `#ct-fecha`,
+ *   y expone exportación en imagen (`#cumple-btn-img`) o PDF (`#cumple-btn-pdf`).
+ *
  * @package CVG_Alcasa
  */
 
@@ -16,6 +34,7 @@ get_header();
 <main class="content-wrapper cumple-main">
 	<h1 class="cumple-sr">Cumpleañeros CVG Alcasa</h1>
 
+	<?php // Controles de fecha poblados por cumpleanos.js (por defecto selecciona el día actual). ?>
 	<section class="cumple-filtros" aria-label="Buscar cumpleañeros">
 		<select id="cumple-dia" aria-label="Día"></select>
 		<select id="cumple-mes" aria-label="Mes"></select>
@@ -34,9 +53,11 @@ get_header();
 		</p>
 	</section>
 
+	<?php // Grilla de fichas individuales renderizada dinámicamente (aria-live anuncia resultados de búsqueda). ?>
 	<section id="cumple-grid" class="cumple-grid" aria-live="polite" aria-label="Cumpleañeros"></section>
 </main>
 
+<?php // Modal de tarjeta de felicitación exportable a PNG o PDF (controlado por cumpleanos.js). ?>
 <div class="cumple-modal" id="cumple-modal" role="dialog" aria-modal="true" aria-label="Tarjeta de cumpleaños" aria-hidden="true">
 	<div class="cumple-modal-caja">
 		<button type="button" class="cumple-modal-cerrar" id="cumple-cerrar" aria-label="Cerrar">

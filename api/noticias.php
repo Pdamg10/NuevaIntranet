@@ -1,14 +1,31 @@
 <?php
-// Proxy enriquecido de noticias de CVG Alcasa:
-// Combina el endpoint JSON (/api/noticias) con el portal HTML (http://alcasa.com.ve:5001/)
-// para obtener miniatura real (/uploads/... o copia optimizada en /assets/img/noticias/),
-// categoría oficial, subtítulo, resumen/descripción, fecha y hora exacta.
+/**
+ * Proxy y agregador enriquecido de noticias para el portal CVG Alcasa (GET público).
+ *
+ * Arquitectura y flujo de datos:
+ * - Consume en tiempo real el servicio del Periódico Digital (`http://alcasa.com.ve:5001`),
+ *   combinando su API JSON (`/api/noticias`) con scraping HTML de listados y detalle para
+ *   recuperar miniaturas reales, categoría oficial, subtítulo, resumen, autor y fecha/hora.
+ * - Fusiona el contenido remoto con noticias gestionadas localmente en `data/noticias.json`
+ *   (marcadas con `local_edit`) y excluye IDs eliminados/ocultados en `storage/noticias_ocultas.json`.
+ * - Aplica caché temporal en disco (`sys_get_temp_dir()`, TTL 120 s) particionada por modo y filtros,
+ *   con bypass opcional mediante `?nocache`.
+ * - Ofrece degradación controlada (fallback) hacia `data/noticias.json` cuando `:5001` no responde.
+ *
+ * Modos de operación (mutuamente excluyentes por parámetros GET):
+ * 1. Detalle individual (`?id=N`): noticia completa con cuerpo HTML (usado por `minimal.html`).
+ * 2. Listado paginado/filtrado (`?page=N` y/o `q`, `fecha`, `mes`, `anio`): scraping en vivo de
+ *    `:5001/?page=...` con fallback paginado local (10 ítems/página) para Sala de Prensa.
+ * 3. Feed general (sin `id`/`page`/filtros; `?include_all=1` incluye borradores/archivadas para
+ *    el panel `prensa_admin.php`): consulta `/api/noticias`, enriquece con páginas 1..5 y normaliza.
+ */
 header('Access-Control-Allow-Origin: *');
 header('Content-Type: application/json; charset=utf-8');
 
 const BASE = 'http://alcasa.com.ve:5001';
 const TTL = 120;
 
+// Parámetros de consulta y cálculo de clave de caché particionada para evitar colisiones entre vistas.
 $includeAll = !empty($_GET['include_all']);
 $reqId = isset($_GET['id']) ? trim((string)$_GET['id']) : '';
 $reqPage = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 0;
@@ -21,11 +38,17 @@ $filterHash = $hasFilters ? '_' . substr(md5($qFilter . '|' . $fechaFilter . '|'
 $cache = sys_get_temp_dir() . '/cvg_alcasa_noticias_v5' . ($reqId !== '' ? '_id_' . preg_replace('/[^a-zA-Z0-9_-]/', '', $reqId) : (($includeAll ? '_all' : '') . ($reqPage > 0 ? '_p' . $reqPage : '') . $filterHash)) . '.json';
 $fallbackLocal = __DIR__ . '/../data/noticias.json';
 
+// Cortocircuito por caché vigente en disco (salvo petición explícita con `?nocache`).
 if (is_file($cache) && time() - filemtime($cache) < TTL && !isset($_GET['nocache'])) {
     readfile($cache);
     exit;
 }
 
+/**
+ * Ejecuta una petición HTTP GET vía cURL hacia el servidor de prensa remoto (`:5001`).
+ * Retorna cadena vacía ante ausencia de cURL, timeout o cualquier código distinto de HTTP 200
+ * para habilitar los mecanismos de fallback sin interrumpir el portal.
+ */
 function httpGet(string $url, int $timeout = 6): string {
     if (!function_exists('curl_init')) return '';
     $ch = curl_init($url);
@@ -41,6 +64,11 @@ function httpGet(string $url, int $timeout = 6): string {
     return ($code === 200 && is_string($res)) ? $res : '';
 }
 
+/**
+ * Normaliza la nomenclatura institucional en textos mostrados en el portal:
+ * antepone el prefijo "CVG" a menciones sueltas de "Alcasa" o "Aluminio(s) del Caroní, S.A."
+ * evitando duplicaciones ("CVG CVG") o alteraciones dentro de dominios/rutas/correos.
+ */
 $normalizarTextoCVG = function (string $txt): string {
     if ($txt === '') return '';
     $txt = preg_replace('/(?<!CVG\s)(?<!CVG-)Aluminios?\s+del\s+Caron[íi],?\s*S\.?A\.?/iu', 'CVG Aluminio del Caroní, S.A.', $txt);
@@ -49,7 +77,9 @@ $normalizarTextoCVG = function (string $txt): string {
     return $txt;
 };
 
-// Cargar respaldo local y lista de noticias ocultas/eliminadas
+// Cargar respaldo local (`data/noticias.json`) y lista de IDs ocultos (`storage/noticias_ocultas.json`).
+// `$localCustomNew` agrupa noticias creadas o editadas desde `prensa_admin.php` (`local_edit = true`),
+// que tienen prioridad sobre el contenido scraping/remoto de `:5001`.
 $localBackupMap = [];
 $localCustomNew = [];
 $ocultasFile = __DIR__ . '/../storage/noticias_ocultas.json';
@@ -77,6 +107,8 @@ if (is_file($fallbackLocal)) {
     }
 }
 
+// Pool determinista de imágenes locales de respaldo (seleccionadas por `id % N`) cuando
+// una noticia carece de miniatura optimizada propia y de imagen remota válida.
 $fallbackPool = [
     '/assets/img/noticias/noticia-761.jpg',
     '/assets/img/noticias/noticia-760.jpg',
@@ -92,7 +124,11 @@ $fallbackPool = [
     '/assets/img/noticias/noticia-739.jpg'
 ];
 
-// Modo detalle individual (?id=N) para minimal.html
+// =========================================================================
+// MODO 1: DETALLE INDIVIDUAL (`?id=N`) — consumido por `minimal.html`
+// Prioridad de resolución: ocultas (404) -> edición local (`local_edit`) ->
+// scraping en vivo a `:5001/noticia/<id>` -> respaldo `data/noticias.json` -> 404.
+// =========================================================================
 if ($reqId !== '') {
     if (in_array($reqId, $ocultasIds, true)) {
         http_response_code(404);
@@ -100,6 +136,7 @@ if ($reqId !== '') {
         exit;
     }
 
+    // Prioriza noticias creadas o modificadas desde el panel local sobre el servidor remoto.
     if (isset($localCustomNew[$reqId])) {
         $ln = $localCustomNew[$reqId];
         $imgs = (!empty($ln['imagenes']) && is_array($ln['imagenes'])) ? $ln['imagenes'] : [['url' => $ln['imagen'] ?? '']];
@@ -160,6 +197,7 @@ if ($reqId !== '') {
         if (preg_match('/<div class="nombre-archivo"[^>]*>(.*?)<\/div>/s', $artHtml, $m)) {
             $nomArchivo = trim(str_replace('📎', '', html_entity_decode(strip_tags($m[1]), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
         }
+        // Reescribe enlaces e imágenes relativas del cuerpo hacia `BASE` (`:5001`) para que carguen desde el portal.
         $cuerpo = '';
         if (preg_match('/<div class="texto-principal">(.*?)<\/div>\s*<\/div>\s*<div class="acciones-detalle">/s', $artHtml, $m) ||
             preg_match('/<div class="texto-principal">(.*?)<\/div>/s', $artHtml, $m)) {
@@ -187,6 +225,7 @@ if ($reqId !== '') {
         exit;
     }
 
+    // Fallback: si `:5001` no respondió o no devolvió el artículo, intenta servir desde `data/noticias.json`.
     if (isset($localBackupMap[$reqId])) {
         $bk = $localBackupMap[$reqId];
         $imgs = (!empty($bk['imagenes']) && is_array($bk['imagenes'])) ? $bk['imagenes'] : [['url' => $bk['imagen'] ?? '']];
@@ -217,7 +256,12 @@ if ($reqId !== '') {
     exit;
 }
 
-// Modo paginado o filtrado directo desde http://alcasa.com.ve:5001/?page=N (para Sala de Prensa prensa.html y minimal.html)
+// =========================================================================
+// MODO 2: LISTADO PAGINADO Y/O FILTRADO (`?page=N`, `q`, `fecha`, `mes`, `anio`)
+// Consumido por Sala de Prensa (`prensa.html`) y `minimal.html`.
+// Realiza scraping en vivo sobre `:5001/?...`, antepone noticias locales publicadas en pág. 1
+// y aplica fallback paginado (10/página) sobre `data/noticias.json` si `:5001` no responde.
+// =========================================================================
 if ($reqPage > 0 || $hasFilters) {
     $effPage = $reqPage > 0 ? $reqPage : 1;
     $queryParams = ['page' => $effPage];
@@ -326,6 +370,7 @@ if ($reqPage > 0 || $hasFilters) {
         }
     }
 
+    // Degradación controlada (fallback): si `:5001` falló, filtra y pagina en memoria sobre `data/noticias.json`.
     if ($pageHtml === '' && empty($pageItems) && !empty($localBackupMap)) {
         $allLocal = array_values($localBackupMap);
         if ($hasFilters) {
@@ -365,6 +410,11 @@ if ($reqPage > 0 || $hasFilters) {
     exit;
 }
 
+// =========================================================================
+// MODO 3: FEED GENERAL ENRIQUECIDO (consumido por portada y `prensa_admin.php?action=list_all`)
+// Consulta `/api/noticias` en `:5001`; ante falla aplica cascada de respaldo:
+// caché previa en `/tmp` (aunque vencida) -> `data/noticias.json` -> HTTP 502 con `[]`.
+// =========================================================================
 $rawApi = httpGet(BASE . '/api/noticias', 7);
 $d = $rawApi ? json_decode($rawApi, true) : null;
 
@@ -382,7 +432,8 @@ if (!is_array($d) || empty($d)) {
     exit;
 }
 
-// Extraer miniaturas, categorías y resúmenes desde las páginas 1 a 5 del periódico digital
+// Scraping complementario de las primeras 5 páginas HTML para completar campos ausentes en `/api/noticias`
+// (miniatura real, categoría exacta y resumen limpio).
 $htmlMeta = [];
 foreach ([BASE . '/?page=1', BASE . '/?page=2', BASE . '/?page=3', BASE . '/?page=4', BASE . '/?page=5'] as $pageUrl) {
     $html = httpGet($pageUrl, 5);

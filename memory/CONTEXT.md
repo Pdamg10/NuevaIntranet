@@ -46,6 +46,8 @@ Portal web multipágina en HTML5, CSS3 y JavaScript vanilla (`assets/css/main.cs
 ## Current focus
 
 - **Alcance activo:** Página principal (`index.html`) y Galería (`galeria.html`).
-- **Estado reciente (`2026-11-27`):** Completadas, verificadas y documentadas en `INFORME_DE_CAMBIOS.md` (secciones `3.12` a `3.16`), `README.md`, `MANUAL_DE_USUARIO.md` y `MANUAL_DE_ADMINISTRADOR.md`: (1) mejoras de página principal, mascota fija en Empresa, retiro del botón «Ampliar fotografía», catálogo de 33 productos con 9 fotos recortadas y galería compacta 1:1; (2) paquete completo `wordpress/` (Fases A, B y C: tema `cvg-alcasa`, plugin `cvg-alcasa-core` con MySQL `$wpdb` / REST / CVs privados / `wp-admin`, scripts 1-comando para Ubuntu `:8080` y Microsoft Azure App Service + MySQL Flexible Server + Blob Storage).
+- **Estado reciente (`2026-11-30`):**
+  - Completada y verificada la documentación técnica interna en español en los **54 archivos fuente** del repositorio (portal raíz HTML/CSS/JS/PHP/Python/seguridad + paquete completo `wordpress/`), con cero cambios funcionales (`php -l` 22/22, `node --check` 5/5 + inline HTML, `bash -n` 7/7, `py_compile`, XML/YAML/INI y paridad CSS raíz ↔ WordPress). Registrada en `INFORME_DE_CAMBIOS.md` (sección `3.17`) y reflejada en `informe_de_cambios.odt`.
+  - Estado previo (`2026-11-27`, secciones `3.12` a `3.16`): mejoras de página principal, mascota fija en Empresa, retiro del botón «Ampliar fotografía», catálogo de 33 productos con 9 fotos recortadas, galería compacta 1:1, paquete `wordpress/` (Fases A, B y C) y manuales (`README.md`, `MANUAL_DE_USUARIO.md`, `MANUAL_DE_ADMINISTRADOR.md`).
 - **Zonas intocables:** Mantener intacta la versión HTML/PHP de la raíz hasta confirmar el cutover en producción.
 - **Próximo hito:** Ejecutar `./wordpress/scripts/install-ubuntu-8080.sh` en el servidor Ubuntu y `./wordpress/deploy/azure-provision.sh` + `./wordpress/scripts/deploy-azure.sh` en Microsoft Azure.

@@ -1,15 +1,39 @@
 #!/usr/bin/env bash
-# Despliegue y actualización en UN SOLO COMANDO hacia Microsoft Azure App Service (Linux).
-# Empaqueta el tema cvg-alcasa + plugin cvg-alcasa-core + datos públicos (excluyendo datos personales)
-# y los sube vía 'az webapp deploy'. Opcionalmente sincroniza media a Azure Blob Storage.
+# ==============================================================================
+# Despliegue y actualización hacia Microsoft Azure App Service — CVG Alcasa
+# ==============================================================================
+# Propósito:
+#   Empaqueta el tema `cvg-alcasa`, el plugin `cvg-alcasa-core` y los datos
+#   públicos (excluyendo PII) mediante `package-release.sh` y los despliega al
+#   App Service Linux vía `az webapp deploy`. Opcionalmente sincroniza media
+#   optimizada hacia Azure Blob Storage y soporta estrategia blue/green con slots.
+#
+# Prerrequisitos:
+#   - Infraestructura creada previamente con `./wordpress/deploy/azure-provision.sh`.
+#   - Azure CLI (`az`) instalado y sesión activa (`az login`).
+#   - Archivo `wordpress/deploy/azure.env` configurado.
+#
+# Opciones CLI:
+#   --pull            Hace `git pull --ff-only` antes de empaquetar y desplegar.
+#   --branch <rama>   Rama Git para `--pull` (por defecto: `copia`).
+#   --sync-media      Sube `assets/img` (sin PNG crudos pesados) y `assets/media` a Blob Storage.
+#   --slot <nombre>   Despliega en un deployment slot (ej. `staging`, requiere SKU S1+).
+#   --swap            Promueve el slot de staging a producción (cutover) y sale.
 #
 # Uso:
-#   ./wordpress/scripts/deploy-azure.sh                   # Despliega a producción
+#   ./wordpress/scripts/deploy-azure.sh                   # Despliega directo a producción
 #   ./wordpress/scripts/deploy-azure.sh --slot staging    # Despliega primero al slot staging
 #   ./wordpress/scripts/deploy-azure.sh --swap            # Intercambia staging -> producción (cutover)
 #   ./wordpress/scripts/deploy-azure.sh --sync-media      # Sube media optimizada a Blob Storage + deploy
 #   ./wordpress/scripts/deploy-azure.sh --pull            # Hace git pull origin copia antes de desplegar
+#
+# Seguridad e impacto en la nube:
+#   - Usa `--clean false` en `az webapp deploy` para NO borrar el núcleo de WordPress,
+#     `wp-config.php` ni `wp-content/uploads` en `/home/site/wwwroot`.
+#   - `--sync-media` sobrescribe blobs existentes con el mismo nombre (`--overwrite true`).
+# ==============================================================================
 
+# Modo estricto: cualquier error en git, empaquetado o Azure CLI detiene el despliegue.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +47,7 @@ SYNC_MEDIA=false
 DO_PULL=false
 BRANCH="copia"
 
+# --- Parseo de opciones CLI ---
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --slot)
@@ -56,6 +81,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+# --- Validación de prerrequisitos, carga de azure.env y contexto de suscripción ---
 if ! command -v az >/dev/null 2>&1; then
     echo "ERROR: Azure CLI ('az') no está instalado." >&2
     exit 1
@@ -80,13 +106,14 @@ if [ -n "${AZURE_SUBSCRIPTION_ID:-}" ]; then
     az account set --subscription "${AZURE_SUBSCRIPTION_ID}"
 fi
 
-# Opción: actualizar desde GitHub antes de desplegar
+# Opción: actualizar desde GitHub antes de desplegar (solo fast-forward para evitar conflictos).
 if [ "${DO_PULL}" = true ]; then
     echo "0/4 Actualizando código desde GitHub (rama ${BRANCH})..."
     (cd "${REPO_DIR}" && git fetch origin "${BRANCH}" && git pull --ff-only origin "${BRANCH}")
 fi
 
-# Opción: Swap staging -> producción (cutover limpio)
+# Opción: Swap staging -> producción (cutover limpio sin tiempo de inactividad).
+# Termina inmediatamente tras el intercambio; no reempaqueta ni redeploya el ZIP.
 if [ "${DO_SWAP}" = true ]; then
     SLOT_NAME="${TARGET_SLOT:-${AZURE_STAGING_SLOT:-staging}}"
     echo "Ejecutando swap de slot '${SLOT_NAME}' -> producción en ${AZURE_WEBAPP_NAME}..."
@@ -99,12 +126,14 @@ if [ "${DO_SWAP}" = true ]; then
     exit 0
 fi
 
-# 1. Empaquetar release limpio (tema + plugin + datos públicos)
+# 1. Empaquetar release limpio (tema + plugin + datos públicos sin PII)
 echo "1/3 Empaquetando tema, plugin y datos públicos..."
 "${SCRIPT_DIR}/package-release.sh"
 BUNDLE_ZIP="${WP_DIR}/dist/cvg-alcasa-azure-bundle.zip"
 
 # 2. Sincronizar media a Azure Blob Storage (opcional, excluyendo PNG crudos pesados de productos/)
+# Copia `assets/img` a un directorio temporal (limpiado automáticamente vía `trap EXIT`)
+# para filtrar los PNG sin tocar el árbol de trabajo del repositorio Git.
 if [ "${SYNC_MEDIA}" = true ]; then
     echo "2/3 Sincronizando assets/img y assets/media hacia Azure Blob Storage (${AZURE_STORAGE_ACCOUNT}/${AZURE_STORAGE_CONTAINER})..."
     STORAGE_KEY="$(az storage account keys list --resource-group "${AZURE_RESOURCE_GROUP}" --account-name "${AZURE_STORAGE_ACCOUNT}" --query '[0].value' -o tsv)"
@@ -139,6 +168,8 @@ else
 fi
 
 # 3. Desplegar el bundle ZIP al App Service (producción o slot staging)
+# CRÍTICO: `--clean false` despliega en modo superposición para conservar el núcleo de
+# WordPress, `wp-config.php` y los archivos cargados en el servidor.
 DEPLOY_ARGS=(
     --resource-group "${AZURE_RESOURCE_GROUP}"
     --name "${AZURE_WEBAPP_NAME}"

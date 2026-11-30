@@ -1,4 +1,26 @@
 <?php
+/**
+ * Backend administrativo unificado de autenticación y gestión de noticias (Sala de Prensa).
+ *
+ * Responsabilidades y separación entre endpoints públicos vs. protegidos:
+ * - Endpoints PÚBLICOS (sin verificación de sesión):
+ *   - `action=accounts`: lista cuentas de `storage/usuarios_config.json`.
+ *   - `action=status`: informa si existe sesión PHP activa (`$_SESSION['alcasa_user']`).
+ *   - `action=logout`: limpia y destruye la sesión PHP actual.
+ *   - `action=login`: autentica contra `storage/usuarios_config.json` (cuenta exclusiva `admin`
+ *     con permisos `contactos` y `cv`, que además tiene acceso total a prensa por rol) y,
+ *     en paralelo o como respaldo, intenta autenticar contra `http://alcasa.com.ve:5001/login`
+ *     asignando rol `prensa` (sin acceso a `admin_datos.php`).
+ * - Endpoints PROTEGIDOS (requieren sesión activa con permiso `'prensa'` o rol `'admin'`):
+ *   - `action=list_all`: consolida noticias locales (`data/noticias.json`) + feed remoto (`noticias.php?include_all=1`)
+ *     junto con el historial de versiones (`storage/noticias_historial.json`).
+ *   - `action=upload_images`: sube imágenes al carrusel en `assets/img/noticias/` (máx. 20, 10 MB c/u).
+ *   - `action=history`: devuelve las últimas 25 versiones registradas de una noticia.
+ *   - `action=create | update | save_draft`: valida campos, gestiona galería, persiste en `data/noticias.json`,
+ *     registra snapshot en historial y sincroniza opcionalmente con `:5001/nueva` si hay sesión remota.
+ *   - `action=delete`: restringido además a rol `'admin'` o permiso `'prensa_eliminar'`; elimina de
+ *     `data/noticias.json` y agrega el ID a `storage/noticias_ocultas.json` para suprimirlo también del feed `:5001`.
+ */
 declare(strict_types=1);
 session_start();
 
@@ -19,6 +41,10 @@ $noticiasFile = __DIR__ . '/../data/noticias.json';
 $ocultasFile = $storageDir . '/noticias_ocultas.json';
 $historialFile = $storageDir . '/noticias_historial.json';
 
+/**
+ * Intenta invalidar archivos de caché temporal de noticias tras cambios editoriales.
+ * Nota: conserva rutas históricas (`v3`/`v4`); `noticias.php` actualmente cachea con prefijo `v5`.
+ */
 function limpiarCachesNoticias(): void {
     foreach ([
         sys_get_temp_dir() . '/cvg_alcasa_noticias_v3.json',
@@ -31,7 +57,8 @@ function limpiarCachesNoticias(): void {
     }
 }
 
-// Inicializar archivo de cuentas si no existe (solo Administrador General)
+// Bootstrap inicial de credenciales: si no existe `storage/usuarios_config.json`, crea la cuenta
+// exclusiva `admin` (Administrador General). Protegido de acceso directo por `storage/.htaccess` y `web.config`.
 if (!is_file($usersFile)) {
     $defaultUsers = [
         [
@@ -46,18 +73,27 @@ if (!is_file($usersFile)) {
     @file_put_contents($usersFile, json_encode($defaultUsers, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
 }
 
+/**
+ * Lee el arreglo de usuarios configurados desde `storage/usuarios_config.json`.
+ */
 function cargarUsuarios(string $file): array {
     if (!is_file($file)) return [];
     $data = json_decode((string)file_get_contents($file), true);
     return is_array($data) ? $data : [];
 }
 
+/**
+ * Lee el mapa completo de historial editorial (`noticia_id => lista de snapshots`).
+ */
 function cargarHistorial(string $file): array {
     if (!is_file($file)) return [];
     $data = json_decode((string)file_get_contents($file), true);
     return is_array($data) ? $data : [];
 }
 
+/**
+ * Agrega un snapshot inmutable al historial de una noticia (con retención máxima de 25 versiones recientes).
+ */
 function registrarVersionHistorial(string $file, string $id, array $registro, string $usuario, string $notaAccion = 'Guardado'): array {
     $todo = cargarHistorial($file);
     $listaId = isset($todo[$id]) && is_array($todo[$id]) ? $todo[$id] : [];
@@ -76,6 +112,10 @@ function registrarVersionHistorial(string $file, string $id, array $registro, st
     return $todo[$id];
 }
 
+/**
+ * Normaliza la galería de imágenes (acepta JSON serializado, lista de URLs o lista de `{url, pie}`),
+ * garantizando una imagen de portada de respaldo y el tope de `MAX_IMAGES_PER_NEWS`.
+ */
 function normalizarGaleriaImagenes($rawImagenes, string $fallbackPortada = '/assets/img/noticias/noticia-761.jpg', string $fallbackPie = ''): array {
     $out = [];
     if (is_string($rawImagenes) && trim($rawImagenes) !== '') {
@@ -103,6 +143,11 @@ function normalizarGaleriaImagenes($rawImagenes, string $fallbackPortada = '/ass
     return array_slice($out, 0, MAX_IMAGES_PER_NEWS);
 }
 
+/**
+ * Procesa y persiste imágenes subidas (carga simple o múltiple) en `assets/img/noticias/`.
+ * Valida código de subida, tamaño máximo (10 MB) y lista blanca de extensiones (`jpg/jpeg/png/webp/gif`),
+ * renombrando el archivo con un identificador seguro derivado del ID de noticia y entropía temporal.
+ */
 function guardarArchivosImagenSubidos(string $keyName, string $noticiaId = 'temp'): array {
     $guardadas = [];
     if (empty($_FILES[$keyName])) return $guardadas;
@@ -143,6 +188,11 @@ function guardarArchivosImagenSubidos(string $keyName, string $noticiaId = 'temp
     return $guardadas;
 }
 
+/**
+ * Intenta autenticar las credenciales contra el Periódico Digital remoto (`:5001/login`),
+ * persistiendo la cookie de sesión remota en un archivo temporal vinculado a `session_id()`
+ * para reutilizarla al publicar noticias (`publicarRemoto5001`).
+ */
 function intentarLoginRemoto5001(string $user, string $pass): array {
     if (!function_exists('curl_init')) {
         return ['conectado' => false, 'detalle' => 'Extensión cURL no disponible'];
@@ -163,12 +213,17 @@ function intentarLoginRemoto5001(string $user, string $pass): array {
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
 
+    // El servicio remoto responde HTML: se considera autenticado si devuelve 200 sin mensaje de error y con enlace de logout.
     if ($code === 200 && $html !== '' && stripos($html, 'Usuario o contraseña incorrectos') === false && stripos($html, 'logout') !== false) {
         return ['conectado' => true, 'detalle' => 'Autenticado también en servidor remoto :5001'];
     }
     return ['conectado' => false, 'detalle' => 'Modo local activo (servidor :5001 requiere credencial propia o solo lectura)'];
 }
 
+/**
+ * Replica best-effort una noticia recién publicada hacia el formulario `:5001/nueva`
+ * usando la cookie de sesión guardada durante `intentarLoginRemoto5001()`.
+ */
 function publicarRemoto5001(array $noticia, ?string $imagenAbsPath): bool {
     if (!function_exists('curl_init')) return false;
     $cookieJar = sys_get_temp_dir() . '/alcasa_5001_session_' . session_id() . '.txt';
@@ -203,6 +258,10 @@ function publicarRemoto5001(array $noticia, ?string $imagenAbsPath): bool {
 }
 
 $action = $_GET['action'] ?? $_POST['action'] ?? 'status';
+
+// =========================================================================
+// BLOQUE PÚBLICO: acciones disponibles sin sesión activa (`accounts`, `status`, `logout`, `login`)
+// =========================================================================
 
 if ($action === 'accounts') {
     $usuarios = cargarUsuarios($usersFile);
@@ -247,6 +306,7 @@ if ($action === 'login') {
         fail('Ingresa usuario y contraseña.');
     }
 
+    // 1. Validar contra `storage/usuarios_config.json` (comparación en tiempo constante con `hash_equals`).
     $usuarios = cargarUsuarios($usersFile);
     $encontrado = null;
     foreach ($usuarios as $usr) {
@@ -256,7 +316,8 @@ if ($action === 'login') {
         }
     }
 
-    // Si no está en la tabla local, verificar si autentica directamente contra :5001/login
+    // 2. Intentar también login contra `:5001/login` para sincronización remota o acceso de editores externos.
+    // Si la cuenta solo existe en `:5001`, se le asigna rol `prensa` (sin acceso a `admin_datos.php`).
     $remoto = intentarLoginRemoto5001($u, $p);
     if (!$encontrado && $remoto['conectado']) {
         $encontrado = [
@@ -272,6 +333,7 @@ if ($action === 'login') {
         fail('Usuario o contraseña incorrectos.', 401);
     }
 
+    // Construye la sesión compartida que también valida `api/admin_datos.php`.
     $_SESSION['alcasa_user'] = [
         'usuario'         => $encontrado['usuario'],
         'nombre'          => $encontrado['nombre'],
@@ -290,7 +352,10 @@ if ($action === 'login') {
     exit;
 }
 
-// A partir de aquí se requiere sesión activa con permiso 'prensa'
+// =========================================================================
+// BARRERA DE AUTENTICACIÓN Y AUTORIZACIÓN (endpoints editoriales protegidos)
+// A partir de aquí se requiere sesión activa con permiso `'prensa'` o rol `'admin'`.
+// =========================================================================
 if (empty($_SESSION['alcasa_user'])) {
     fail('Debes iniciar sesión para realizar esta acción.', 401);
 }
@@ -305,9 +370,14 @@ if (is_file($noticiasFile)) {
     if (is_array($parsed)) $listaLocal = $parsed;
 }
 
+// =========================================================================
+// ACCIONES EDITORIALES PROTEGIDAS (`list_all`, `upload_images`, `history`, `create|update|save_draft`, `delete`)
+// =========================================================================
+
 if ($action === 'list_all') {
     $histAll = cargarHistorial($historialFile);
-    // Invocar internamente noticias.php con include_all=1 para tener tanto las locales como las del feed :5001
+    // Invoca internamente `noticias.php` con `include_all=1` usando output buffering para reutilizar
+    // toda la lógica de scraping/normalización sin realizar una llamada HTTP loopback.
     $_GET['include_all'] = '1';
     ob_start();
     include __DIR__ . '/noticias.php';
@@ -317,7 +387,8 @@ if ($action === 'list_all') {
         $feed = $listaLocal;
     }
 
-    // Asegurar que cualquier borrador/archivada local que no esté en el feed se incluya arriba
+    // Fusiona primero `data/noticias.json` (asegurando visibilidad de borradores y archivadas locales)
+    // y luego incorpora el resto del feed remoto deduplicando por ID.
     $seen = [];
     $merged = [];
     foreach ($listaLocal as $ln) {
@@ -390,9 +461,11 @@ if ($action === 'history') {
     exit;
 }
 
+// Creación, actualización o guardado en borrador de una noticia local (`local_edit = true`).
 if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
     $in = input_data();
     $idEdit = trim((string)($in['id'] ?? ''));
+    // Lista blanca de estados editoriales; cualquier valor desconocido cae a `publicada`.
     $estado = strtolower(trim((string)($in['estado'] ?? ($action === 'save_draft' ? 'borrador' : 'publicada'))));
     if (!in_array($estado, ['publicada', 'borrador', 'revision', 'archivada'], true)) {
         $estado = 'publicada';
@@ -441,7 +514,7 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
         fail('Debes escribir una bajada/resumen o el cuerpo de la noticia.');
     }
 
-    // Determinar ID
+    // Determinar ID: conserva el existente en edición o genera correlativo local > 775 para no colisionar con :5001.
     if ($idEdit !== '') {
         $nuevoId = $idEdit;
     } else {
@@ -551,6 +624,7 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
         $accionHist
     );
 
+    // Sincronización opcional con `:5001/nueva`: solo cuando se publica y la sesión tiene login remoto activo.
     $remotoOk = false;
     if ($estado === 'publicada' && !empty($_SESSION['alcasa_user']['remoto_5001'])) {
         $remotoOk = publicarRemoto5001($registro, $imagenAbsGuardada);
@@ -575,6 +649,9 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
     exit;
 }
 
+// Eliminación permanente: nivel de autorización adicional (solo rol `admin` o permiso `prensa_eliminar`).
+// Además de quitarla de `data/noticias.json`, registra el ID en `storage/noticias_ocultas.json` para
+// suprimirla también si sigue existiendo en el servidor remoto `:5001`.
 if ($action === 'delete') {
     if (($_SESSION['alcasa_user']['rol'] ?? '') !== 'admin' && !in_array('prensa_eliminar', $permisos, true)) {
         fail('Solo el Super Administrador (Nivel 1) puede eliminar noticias permanentemente. Puedes cambiar su estado a Borrador o Archivada.', 403);

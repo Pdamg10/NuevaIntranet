@@ -1,4 +1,15 @@
 <!DOCTYPE html>
+<!--
+    Vista: Directorio de Cumpleañeros de CVG Alcasa (/sitio/Empresa/CA/index.html)
+    Responsabilidad: Consultar trabajadores cumpleañeros por día/mes y generar una
+    tarjeta personalizada de felicitación descargable en imagen o PDF.
+    Modo de operación: 100% estático (no requiere backend PHP).
+    Dependencias principales:
+      · CSS: /assets/css/main.css?v=2026t (estilos base del portal) y /assets/css/cumpleanos.css?v=4
+      · JS: /assets/js/app.js?v=2026v (inyecta header/footer), canvas-confetti@1.5.1 (CDN)
+            y /assets/js/cumpleanos.js?v=4 (lógica de filtros, fichas y exportación)
+      · Datos y medios: /data/cumpleaneros.json y /assets/img/plantilla-cumpleanos.png
+-->
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -14,25 +25,27 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Hojas de estilo con query string (?v=) para control de caché del navegador -->
     <link rel="stylesheet" href="/assets/css/main.css?v=2026t">
     <link rel="stylesheet" href="/assets/css/cumpleanos.css?v=4">
 </head>
 <body id="pagina-cumpleanos">
 
-    <!-- HEADER CORPORATIVO (renderizado por /assets/js/app.js) -->
+    <!-- Punto de montaje del header corporativo unificado (inyectado por /assets/js/app.js) -->
     <div id="site-header"></div>
 
     <main class="content-wrapper cumple-main">
+        <!-- Título semántico oculto visualmente para lectores de pantalla y jerarquía H1 -->
         <h1 class="cumple-sr">Cumpleañeros CVG Alcasa</h1>
 
-        <!-- FILTROS -->
+        <!-- Barra de filtros: opciones de día y mes pobladas dinámicamente por cumpleanos.js -->
         <section class="cumple-filtros" aria-label="Buscar cumpleañeros">
             <select id="cumple-dia" aria-label="Día"></select>
             <select id="cumple-mes" aria-label="Mes"></select>
             <button type="button" id="cumple-consultar" class="cumple-btn-consultar">Consultar</button>
         </section>
 
-        <!-- MENSAJE (texto editable desde data/cumpleaneros.json) -->
+        <!-- Encabezado de felicitación: oculto hasta haber resultados; título y texto editables en data/cumpleaneros.json -->
         <section class="cumple-mensaje" id="cumple-mensaje" hidden>
             <h2>
                 <span class="cumple-emoji">🎂</span>
@@ -43,15 +56,16 @@
             <p class="cumple-hint"><i class="fas fa-hand-pointer"></i> Haz clic en cualquier tarjeta para generar la felicitación personalizada y descargarla.</p>
         </section>
 
-        <!-- FICHAS (renderizadas por /assets/js/cumpleanos.js) -->
+        <!-- Contenedor dinámico de fichas de cumpleañeros; aria-live="polite" anuncia cambios al consultar -->
         <section id="cumple-grid" class="cumple-grid" aria-live="polite" aria-label="Cumpleañeros"></section>
     </main>
 
-    <!-- VENTANA EMERGENTE: tarjeta sobre la plantilla -->
+    <!-- Modal accesible de vista previa y descarga: superpone datos del trabajador sobre plantilla-cumpleanos.png -->
     <div class="cumple-modal" id="cumple-modal" role="dialog" aria-modal="true" aria-label="Tarjeta de cumpleaños" aria-hidden="true">
         <div class="cumple-modal-caja">
             <button type="button" class="cumple-modal-cerrar" id="cumple-cerrar" aria-label="Cerrar"><i class="fas fa-xmark"></i></button>
 
+            <!-- Contenedor fuente (#cumple-tarjeta) usado por cumpleanos.js para componer la descarga en imagen/PDF -->
             <div class="cumple-tarjeta" id="cumple-tarjeta">
                 <img class="ct-fondo" src="/assets/img/plantilla-cumpleanos.png" alt="">
                 <img class="ct-foto" id="ct-foto" alt="">
@@ -66,6 +80,7 @@
                 </div>
             </div>
 
+            <!-- Controles de exportación vinculados por ID en cumpleanos.js -->
             <div class="cumple-modal-acciones">
                 <button type="button" class="cumple-btn-descarga" id="cumple-btn-img"><i class="fas fa-image"></i> Descargar imagen</button>
                 <button type="button" class="cumple-btn-descarga cumple-btn-pdf" id="cumple-btn-pdf"><i class="fas fa-file-pdf"></i> Descargar PDF</button>
@@ -73,9 +88,10 @@
         </div>
     </div>
 
-    <!-- FOOTER INSTITUCIONAL (renderizado por /assets/js/app.js) -->
+    <!-- Punto de montaje del footer corporativo (inyectado por /assets/js/app.js) -->
     <div id="site-footer"></div>
 
+    <!-- Orden de carga: app.js monta layout global, canvas-confetti provee animación y cumpleanos.js inicializa el módulo -->
     <script src="/assets/js/app.js?v=2026v"></script>
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js"></script>
     <script src="/assets/js/cumpleanos.js?v=4"></script>

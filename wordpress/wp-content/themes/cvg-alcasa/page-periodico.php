@@ -4,6 +4,25 @@
  *
  * Plantilla editorial autónoma de consulta pública del Periódico Digital CVG Alcasa.
  *
+ * Arquitectura autónoma (sin `get_header()` ni `get_footer()`):
+ * - Emite su propio documento HTML5 completo (`<!doctype html>`, `wp_head()`,
+ *   `wp_body_open()`, `wp_footer()`) con diseño editorial propio (`admin-standalone-body`)
+ *   para funcionar tanto en vista directa como embebida dentro del `<iframe>` de
+ *   respaldo de `front-page.php` y `page-prensa.php`.
+ * - En `functions.php` (`cvg_alcasa_enqueue_assets()`), `is_page_template('page-periodico.php')`
+ *   encola únicamente `periodico.css` + `periodico.js` (con `ALCASA_WP`) y retorna
+ *   temprano para NO cargar `app.js`, evitando conflictos de listeners/DOM.
+ *
+ * Flujo de datos y contenedores DOM controlados por `periodico.js`:
+ * - Consume `ALCASA_WP.noticiasUrl` (REST `/wp-json/alcasa/v1/noticias`) con
+ *   respaldo en `ALCASA_WP.noticiasFallbackUrl` (`/alcasa-data/noticias.json`).
+ * - Alterna entre `#vistaLista` (filtros `#txtBuscar`, `#fecha`, `#mes`, `#anio`,
+ *   paginación `#paginacionTop`/`#paginacionBottom`, grilla `#noticiasGrid`) y
+ *   `#vistaNoticia` (lectura completa de la nota seleccionada).
+ * - Gestiona modales informativos (`#modal-aviso`, `#modal-privacidad`,
+ *   `#modal-contacto` vía `data-open-modal`/`data-close-modal`), fecha dinámica
+ *   (`#fechaActual`, `#fechaEdicion`) y scroll rápido (`#pdIrArriba`, `#pdIrAbajo`).
+ *
  * @package CVG_Alcasa
  */
 
@@ -11,6 +30,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// URLs portables para navegación entre el Periódico Digital y la portada institucional.
 $inicio_url    = cvg_alcasa_page_url( 'inicio' );
 $periodico_url = cvg_alcasa_page_url( 'periodico' );
 ?>
@@ -19,6 +39,7 @@ $periodico_url = cvg_alcasa_page_url( 'periodico' );
 <head>
 	<meta charset="<?php bloginfo( 'charset' ); ?>" />
 	<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+	<?php // Hook WP: inyecta <title>, main.css, periodico.css y favicon. ?>
 	<?php wp_head(); ?>
 </head>
 <body <?php body_class( 'admin-standalone-body' ); ?>>
@@ -61,6 +82,7 @@ $periodico_url = cvg_alcasa_page_url( 'periodico' );
 	<main class="pd-container pd-main">
 		<div class="pd-flash" id="flashBox" style="display:none;"></div>
 
+		<?php // Vista principal (listado + filtros) y vista de detalle alternadas por periodico.js sin recargar página. ?>
 		<section id="vistaLista">
 			<div class="pd-filters">
 				<div class="pd-search">
@@ -176,6 +198,7 @@ $periodico_url = cvg_alcasa_page_url( 'periodico' );
 	<button type="button" id="pdIrAbajo" title="Ir al final de la página"><i class="fas fa-arrow-down"></i></button>
 </div>
 
+<?php // Hook WP: inyecta window.ALCASA_WP y periodico.js (sin app.js por retorno temprano en functions.php). ?>
 <?php wp_footer(); ?>
 </body>
 </html>

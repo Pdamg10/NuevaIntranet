@@ -1,4 +1,17 @@
 <!DOCTYPE html>
+<!--
+    Vista: Periódico Digital CVG Alcasa (/minimal.html)
+    Responsabilidad: Portal editorial autocontenido (SPA ligera de listado paginado + detalle
+    por parámetro ?noticia=ID) que replica la distribución del servidor de prensa :5001 con la
+    identidad visual de NuevaIntranet. También sirve como fallback embebido en iframe desde
+    index.html y prensa.html cuando falla la carga principal de noticias.
+    Modo de operación: Requiere PHP (/api/noticias.php) para consultas paginadas, filtros y
+    detalle; cuenta con respaldo de parseo HTML directo si se sirve sobre el portal Flask :5001.
+    Dependencias principales:
+      · CSS: /assets/css/main.css?v=2026w (variables corporativas) + estilos inline propios
+      · JS: Script inline autocontenido (NO carga /assets/js/app.js ni header/footer globales)
+      · API / Origen externo: /api/noticias.php y http://alcasa.com.ve:5001
+-->
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -11,6 +24,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Variables y base visual corporativa con cache-busting (?v=) -->
     <link rel="stylesheet" href="/assets/css/main.css?v=2026w">
     <style>
         body.admin-standalone-body {
@@ -417,9 +431,10 @@
         </nav>
 
         <main class="pd-container pd-main">
+            <!-- Contenedor de mensajes transitorios (éxito/error) gestionado por flash() -->
             <div class="pd-flash" id="flashBox" style="display:none;"></div>
 
-            <!-- VISTA LISTADO (como el home del portal :5001) -->
+            <!-- VISTA LISTADO: barra de búsqueda/filtros, paginación doble y grilla #noticiasGrid -->
             <section id="vistaLista">
                 <div class="pd-filters">
                     <div class="pd-search">
@@ -450,17 +465,18 @@
 
                 <h1 class="pd-titulo-seccion"><i class="fas fa-bookmark"></i> Últimas Noticias</h1>
 
+                <!-- Punto de montaje donde pintar() inyecta las tarjetas de noticias de la página activa -->
                 <div class="pd-grid" id="noticiasGrid"></div>
 
                 <div class="paginacion" id="paginacionBottom"><span class="disabled">‹</span><span class="active">1</span></div>
             </section>
 
-            <!-- VISTA DETALLE (como /noticia/761 del portal :5001) -->
+            <!-- VISTA DETALLE: alterna visibilidad con #vistaLista al abrir ?noticia=ID o pulsar una tarjeta -->
             <section id="vistaNoticia" style="display:none;"></section>
         </main>
     </div>
 
-    <!-- ==================== MODALES LEGALES (textos del portal vivo) ==================== -->
+    <!-- ==================== MODALES LEGALES (controlados por window.openModal / closeModal y tecla Escape) ==================== -->
     <div id="modal-aviso" class="pd-modal">
         <div class="pd-modal-box">
             <div class="pd-modal-head">
@@ -539,6 +555,15 @@
     </div>
 
     <script>
+    /**
+     * Controlador autocontenido del Periódico Digital CVG Alcasa.
+     * Flujo principal:
+     * 1. Inicializa fechas editoriales en cabecera (#fechaActual, #fechaEdicion).
+     * 2. Consulta listado paginado y filtrado vía /api/noticias.php (con fallback HTML
+     *    directo si corre en el servidor Flask :5001).
+     * 3. Gestiona navegación SPA entre listado (#vistaLista) y artículo individual
+     *    (#vistaNoticia) usando History API (?noticia=ID) y caché en memoria (detalleCache).
+     */
     (function () {
         var API = '/api/noticias.php';
         var PORTAL = 'http://alcasa.com.ve:5001';
@@ -561,6 +586,7 @@
             if (el2) el2.textContent = fEd;
         })();
 
+        /** Escapa caracteres HTML críticos para mitigar XSS al interpolar datos en innerHTML. */
         function esc(s) {
             return String(s == null ? '' : s).replace(/[&<>\"']/g, function (c) {
                 return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', "'": '&#39;' }[c];
@@ -568,6 +594,7 @@
         }
 
         /* ---------- Estados de la página ---------- */
+        /** Alterna entre la vista de listado (visible !== false) y la vista de detalle individual. */
         function verLista(visible) {
             document.getElementById('vistaLista').style.display = visible === false ? 'none' : 'block';
             document.getElementById('vistaNoticia').style.display = visible === false ? 'block' : 'none';
@@ -581,6 +608,7 @@
             Array.prototype.forEach.call(document.querySelectorAll('.pd-modal.active'), function (m) { m.classList.remove('active'); });
         }
 
+        /** Muestra un aviso temporal en #flashBox ('ok' o 'danger'); si texto es vacío lo oculta. */
         function flash(tipo, texto) {
             var box = document.getElementById('flashBox');
             if (!box) return;
@@ -590,6 +618,7 @@
         }
 
         /* ---------- Carga de noticias (páginas del servidor vivo :5001) ---------- */
+        /** Construye el query string de paginación, filtros activos y parámetro anti-caché (nocache). */
         function paramsFiltros(page) {
             var p = new URLSearchParams({ page: String(page || 1), nocache: String(Math.abs(new Date().getTime() % 1e8)) });
             if (filtros.q) p.set('q', filtros.q);
@@ -599,12 +628,14 @@
             return p.toString();
         }
 
+        /** Recorta el resumen al límite indicado respetando el último límite de palabra. */
         function recortar(txt, max) {
             txt = String(txt || '');
             if (txt.length <= max) return txt;
             return txt.slice(0, max).replace(/\s+\S*$/, '') + '...';
         }
 
+        /** Genera el marcado HTML de una tarjeta de noticia con enlace SPA (?noticia=ID) y fallback de imagen. */
         function tarjeta(n) {
             var href = '/minimal.html?noticia=' + encodeURIComponent(n.id);
             return '' +
@@ -624,6 +655,7 @@
                 '</article>';
         }
 
+        /** Dibuja controles de paginación con ventana deslizante de hasta 5 páginas y elipsis. */
         function renderPaginacion(contenedor, curr, total) {
             var c = document.getElementById(contenedor);
             if (!c) return;
@@ -650,6 +682,7 @@
             c.innerHTML = html;
         }
 
+        /** Resuelve rutas relativas del servidor de prensa contra PORTAL preservando /assets/, http(s) y data:. */
         function absPortalUrl(u) {
             if (!u) return '';
             u = String(u).trim();
@@ -657,6 +690,7 @@
             return u.charAt(0) === '/' ? (PORTAL + u) : (PORTAL + '/' + u);
         }
 
+        /** Fallback sin PHP: descarga HTML de la raíz del portal :5001 y extrae tarjetas con DOMParser. */
         function cargarBusquedaDirecta(page) {
             /* Respaldo si la página se despliega dentro del servidor Flask :5001 (sin api/):
                se copian las tarjetas reales del HTML del propio portal. */
@@ -703,6 +737,7 @@
             renderPaginacion('paginacionBottom', pagActual, totalPaginas);
         }
 
+        /** Carga una página de noticias desde /api/noticias.php y recurre a cargarBusquedaDirecta si falla. */
         function cargarPagina(page) {
             fetch(API + '?' + paramsFiltros(page))
                 .then(function (r) { if (!r.ok) throw new Error('api'); return r.json(); })
@@ -716,6 +751,7 @@
         }
 
         /* ---------- NOTICIA INDIVIDUAL (como /noticia/N del portal vivo) ---------- */
+        /** Extrae el detalle completo desde el HTML de /noticia/ID del portal :5001 y reescribe URLs relativas. */
         function parseDetalleLive(html, id) {
             var doc = new DOMParser().parseFromString(html, 'text/html');
             var art = doc.querySelector('article.detalle-noticia');
@@ -753,6 +789,11 @@
             };
         }
 
+        /**
+         * Renderiza el artículo individual en #vistaNoticia, almacena en detalleCache y enlaza
+         * botones de compartir, copiar URL y volver. Nota de seguridad: d.cuerpo se inserta como
+         * HTML enriquecido asumiendo sanitización previa en /api/noticias.php o el portal origen.
+         */
         function pintarDetalle(d) {
             detalleCache[String(d.id)] = d;
             var esVivo = d.esVivo;
@@ -823,6 +864,13 @@
             });
         }
 
+        /**
+         * Resuelve el detalle de una noticia en cascada de 3 niveles:
+         * 1) /api/noticias.php?id=ID (backend PHP local)
+         * 2) Fetch directo al portal vivo :5001/noticia/ID + parseDetalleLive()
+         * 3) Búsqueda por ID dentro del listado general de /api/noticias.php
+         * Actualiza el historial con ?noticia=ID salvo cuando empujar === false (popstate/arranque).
+         */
         function abrirDetalle(id, empujar) {
             fetch(API + '?id=' + encodeURIComponent(id))
                 .then(function (r) { if (!r.ok) throw new Error('api-id'); return r.json(); })
@@ -873,6 +921,7 @@
             }
         }
 
+        // Sincroniza la vista con los botones Atrás/Adelante del navegador reutilizando detalleCache.
         window.addEventListener('popstate', function (e) {
             var id = e.state && e.state.noticia;
             if (id && detalleCache[String(id)]) {
@@ -888,7 +937,7 @@
             verLista(true);
         }
 
-        /* ---------- Modales genéricos ---------- */
+        /* ---------- Modales genéricos (expuestos en window por handlers onclick inline) ---------- */
         window.openModal = function (tipo) {
             var el = document.getElementById('modal-' + tipo);
             if (el) el.classList.add('active');
@@ -958,7 +1007,7 @@
             });
         }
 
-        /* Arranque: página 1 o noticia individual (?noticia=ID) */
+        /* Arranque: siempre precarga página 1 en segundo plano y, si existe ?noticia=ID, abre el detalle directo */
         var qs = new URLSearchParams(location.search);
         var urlDetalle = qs.get('noticia');
         cargarPagina(1);

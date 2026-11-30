@@ -1,4 +1,15 @@
 <!DOCTYPE html>
+<!--
+    Vista: Catálogo Completo de Productos 2025 (/productos.html)
+    Responsabilidad: Listar, filtrar por línea industrial (?linea=Fundición|Extrusión|Laminación),
+    buscar por código/nombre, mostrar fichas técnicas detalladas en modal y recibir cotizaciones.
+    Modo de operación: Híbrido (la consulta y filtrado del catálogo funcionan en modo 100% estático
+    desde /data/contenido.json; el envío del formulario de cotización requiere backend PHP en /api/contacto.php).
+    Dependencias principales:
+      · CSS: /assets/css/main.css?v=2026z3, Google Fonts (Inter) y Font Awesome 6.4
+      · JS: /assets/js/app.js?v=2026z5 (inyecta header, renderiza el catálogo, controla modal y formulario)
+      · Datos y medios: /data/contenido.json y /assets/media/CATALOGO_CVG_ALCASA_2025.pdf
+-->
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -13,12 +24,13 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Hoja de estilos corporativa con cache-busting (?v=) -->
     <link rel="stylesheet" href="/assets/css/main.css?v=2026z3">
 </head>
 <body id="pagina-productos">
 
     <!-- =========================================
-         HEADER CORPORATIVO (Renderizado por /assets/js/app.js)
+         HEADER CORPORATIVO (Punto de montaje inyectado por /assets/js/app.js)
          ========================================= -->
     <div id="site-header"></div>
 
@@ -76,7 +88,9 @@
             </div>
         </section>
 
-        <!-- 2. BARRA DE FILTROS Y BUSCADOR DE LOS 32 PRODUCTOS -->
+        <!-- 2. BARRA DE FILTROS, BUSCADOR Y CATÁLOGO DINÁMICO
+             app.js lee ?linea= de la URL para preseleccionar el botón data-filter correspondiente
+             y actualiza #catalogoCountBar + #catalogoOrderedGrid al filtrar o escribir en #catalogoSearchInput. -->
         <section class="catalogo-completo-section" id="catalogoCompleto">
             <div class="catalogo-toolbar">
                 <div class="product-filter-bar" id="catalogoFilterBar" style="margin: 0;">
@@ -104,7 +118,9 @@
                 Mostrando los <strong>33 productos oficiales</strong> en orden correlativo del Catálogo CVG Alcasa 2025
             </div>
 
-            <!-- VENTANA FLOTANTE (MODAL) DE FICHA TÉCNICA DETALLADA -->
+            <!-- VENTANA FLOTANTE (MODAL) DE FICHA TÉCNICA DETALLADA
+                 Reutiliza los mismos IDs (#productFichaPanel, #ficha*) que index.html para compartir
+                 el controlador de fichas técnicas en /assets/js/app.js. Incluye tabla dinámica #fichaTablaCodigosWrap. -->
             <div class="ficha-modal-backdrop" id="productFichaPanel" style="display: none;" role="dialog" aria-modal="true" aria-labelledby="fichaTituloTexto">
                 <div class="ficha-modal-dialog">
                     <div class="ficha-header">
@@ -185,14 +201,17 @@
                 </div>
             </div>
 
-            <!-- GRILLA ORDENADA DE LOS 32 PRODUCTOS (Renderizada desde /data/contenido.json) -->
+            <!-- Punto de montaje del catálogo completo: app.js inyecta aquí las tarjetas ordenadas desde /data/contenido.json -->
             <div class="catalogo-ordered-grid" id="catalogoOrderedGrid"></div>
         </section>
 
     </main>
 
     <!-- =========================================
-         FOOTER CON FORMULARIO DE COTIZACIÓN DIRECTA
+         FOOTER PROPIO CON FORMULARIO DE COTIZACIÓN DIRECTA
+         A diferencia de galeria.html o prensa.html, esta vista define su <footer> estático para incluir
+         #formContacto (enviado por app.js a /api/contacto.php). Al pulsar .btn-catalog-cotizar en una
+         tarjeta o ficha, app.js hace scroll aquí y preselecciona #contacto-interes.
          ========================================= -->
     <footer id="contacto">
         <div class="container">
@@ -272,6 +291,7 @@
                         <button type="submit" class="btn-contacto-enviar" id="btnContactoEnviar">
                             <i class="fas fa-paper-plane"></i> Enviar Solicitud de Cotización
                         </button>
+                        <!-- Región de estado accesible (role="status") actualizada por app.js tras el envío AJAX -->
                         <div class="contacto-mensaje" id="contactoMensaje" role="status"></div>
                     </div>
                 </form>
@@ -335,6 +355,7 @@
         </div>
     </footer>
 
+    <!-- Script principal del portal con cache-busting (?v=) -->
     <script src="/assets/js/app.js?v=2026z5"></script>
 </body>
 </html>

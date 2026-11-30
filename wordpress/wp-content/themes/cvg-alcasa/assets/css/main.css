@@ -1,8 +1,52 @@
 /* ==========================================================================
    CVG ALUMINIO DEL CARONÍ, S.A. (ALCASA) — PORTAL OFICIAL E INTRANET (v2)
    Hoja de Estilos Unificada (Diseño de rama main + Estructura limpia v2)
+   ==========================================================================
+   Paridad obligatoria:
+   - Esta hoja (`assets/css/main.css`) es la fuente maestra y DEBE mantenerse
+     100% idéntica a su réplica del tema WordPress:
+     `wordpress/wp-content/themes/cvg-alcasa/assets/css/main.css`.
+
+   Arquitectura de diseño:
+   - Paleta institucional: azules corporativos CVG Alcasa (#367ec6, #236eb8,
+     #054a91, #002285) con acentos acero/aluminio (#4f6b80, #c7d1da).
+   - Tipografía base: 'Inter' con pila de respaldo nativa del sistema.
+   - Escala de capas (`z-index`) críticas del portal:
+       * Hero slides/overlay/controles : 0 -> 1 -> 2 -> 3 -> 10
+       * Coverflow 3D (#homeGaleria)   : 1 -> 4 -> 6 -> 8 -> 10 (nav: 15)
+       * Header fade (solo #inicio)    : 995
+       * Header sticky corporativo     : 1000
+       * Overlay y drawer menú móvil   : 1001 / 1005 (dropdowns desktop: 1005)
+       * Botón flotante de WhatsApp    : 9990
+       * Modales flotantes (body)      : 99999 (cumpleanos.css usa 100000)
+
+   Tabla de contenidos:
+   0.  Tokens `:root`, Reset global y tipografía base
+   1.  Header corporativo unificado (3 zonas, langbar, scroll fade, drawer móvil, WhatsApp)
+   2.  Animaciones fade-up (`.fold-reveal` — nota crítica de stacking context)
+   3.  Hero slider rotativo (`.alcoa-hero`)
+   4.  Contenedor principal y encabezados de sección
+   5.  Sección Empresa (pestañas, layout 2 columnas con mascota fija y valores)
+   6.  Catálogo de productos, glowing cards, paneles inline y vitrina/catálogo 32 ítems (6B)
+   7.  Preguntas frecuentes (FAQ acordeón)
+   8.  Sala de Prensa / Pulso Industrial (admin CRUD, tarjetas horizontales, visor inline)
+   9.  Oportunidades laborales y formulario de postulación CV
+   10. Nuestros clientes (testimonios)
+   11. Footer institucional, caja OAC base y formulario de contacto base
+   12. Breakpoints responsive integrales (1024px, 992px, 768px, 600px)
+   13. Carrusel multi-imagen en miniaturas y detalle de prensa
+   13B. Modales flotantes (ficha, video, noticia), Galería compacta, Lightbox 1:1 y Tema Claro
+   14. Carrusel Coverflow 3D de galería en inicio (`#homeGaleriaCoverflow`)
+   15. Diferenciación visual: Banda OAC (azul) vs Banda Contáctanos Directamente (clara)
    ========================================================================== */
 
+/* --------------------------------------------------------------------------
+   0. TOKENS DE DISEÑO (:root) Y RESET BASE
+   - `--alcasa-*`: tokens oficiales de color institucional, acento aluminio,
+     superficies, radios, sombras y curva de transición.
+   - `--alcoa-*`: alias de retrocompatibilidad conservados para plantillas y
+     clases heredadas de la migración inicial (no eliminar sin auditar HTML).
+   -------------------------------------------------------------------------- */
 :root {
     --alcasa-blue: #367ec6;
     --alcasa-blue-dark: #236eb8;
@@ -11,6 +55,7 @@
     --alcasa-accent-hover: #3f5668;
     --alcasa-accent-light: #c7d1da;
     --alcasa-accent-light-hover: #e3e9ef;
+    /* Alias legados equivalentes a los tonos azules institucionales */
     --alcoa-blue: #367ec6;
     --alcoa-blue-dark: #236eb8;
     --alcoa-light-blue: #5b9bd5;
@@ -44,6 +89,11 @@ html {
     scroll-behavior: smooth;
 }
 
+/* Decisiones críticas en `body`:
+   - `overflow-x: clip` (en lugar de `hidden`) recorta desbordes horizontales SIN
+     romper el comportamiento de `position: sticky` en `#site-header`.
+   - `top: 0 !important; position: static !important;` neutraliza el desplazamiento
+     vertical de 40px que inyecta dinámicamente el widget de Google Translate. */
 body {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color: var(--text-dark);
@@ -85,6 +135,11 @@ img {
 
 /* ==========================================================================
    1. HEADER CORPORATIVO UNIFICADO (3 ZONAS + LANGBAR + SCROLL FADE)
+   ==========================================================================
+   Soporta ambos contenedores históricos (`#site-header` en WordPress/v2 y
+   `#header-container` en plantillas estáticas). Permanece fijo al hacer scroll
+   (`position: sticky; z-index: 1000`) y permite ocultación progresiva vía JS
+   con `.header-hidden-scroll` (`pointer-events: none` para no capturar clics).
    ========================================================================== */
 #site-header,
 #header-container {
@@ -118,7 +173,9 @@ img {
     pointer-events: none;
 }
 
-/* Difuminado y barra sticky EXCLUSIVO para la Página Principal (body#inicio) */
+/* Difuminado inferior y barra sticky EXCLUSIVO para la Página Principal (body#inicio).
+   `.header-scroll-fade` proyecta un degradado azul de 111px (`z-index: 995`,
+   `pointer-events: none`) que funde el header con el hero rotativo antes del scroll. */
 body#inicio #site-header,
 body#inicio #header-container {
     position: sticky;
@@ -246,7 +303,9 @@ body#inicio .header-scroll-fade {
     color: #ffffff;
 }
 
-/* Blindaje contra barra superior de Google Translate */
+/* Blindaje contra barra superior y tooltips inyectados por Google Translate.
+   El contenedor `#google_translate_element` se mueve fuera de pantalla (-9999px)
+   en vez de usar `display: none` para que el script de Google inicialice sin fallos. */
 .goog-te-banner-frame,
 iframe.goog-te-banner-frame,
 .goog-te-banner-frame.skiptranslate,
@@ -297,7 +356,9 @@ iframe.goog-te-banner-frame,
     position: relative;
 }
 
-/* ZONA 1: Logo Izquierda (CVG Alcasa) */
+/* ZONA 1: Logo Izquierda (CVG Alcasa)
+   Los `!important` en visibilidad, tamaño y flex protegen la identidad oficial
+   contra reglas genéricas de temas externos o scripts de redimensionado. */
 .alcoa-header .header-logo-left {
     display: inline-flex !important;
     align-items: center !important;
@@ -499,7 +560,7 @@ iframe.goog-te-banner-frame,
     }
 }
 
-/* Submenús Desplegables (Dropdown) */
+/* Submenús Desplegables (Dropdown) — z-index: 1005 sobre el header (1000) */
 .alcoa-header .dropdown-menu {
     display: none;
     position: absolute;
@@ -516,6 +577,8 @@ iframe.goog-te-banner-frame,
     z-index: 1005;
 }
 
+/* Puente invisible de 8px sobre el borde superior: evita perder el estado `:hover`
+   al cruzar el espacio de 6px entre el botón del menú y el panel desplegable. */
 .alcoa-header .dropdown-menu::before {
     content: '';
     position: absolute;
@@ -611,7 +674,9 @@ iframe.goog-te-banner-frame,
     opacity: 1;
 }
 
-/* Adaptabilidad en pantallas intermedias (993px a 1180px) */
+/* Adaptabilidad en pantallas intermedias (993px a 1180px):
+   Reordena las 3 zonas en dos filas (logos arriba, menú centrado abajo) para
+   evitar compresión de enlaces antes de activar el cajón móvil en <= 992px. */
 @media (min-width: 993px) and (max-width: 1180px) {
     .alcoa-header .header-top {
         flex-wrap: wrap;
@@ -647,7 +712,10 @@ iframe.goog-te-banner-frame,
     }
 }
 
-/* Adaptabilidad en tablets y móviles (<= 992px) */
+/* Adaptabilidad en tablets y móviles (<= 992px):
+   Transforma `.main-navigation` en cajón lateral off-canvas (left: -340px -> 0,
+   z-index: 1005) sobre `.menu-overlay` (z-index: 1001) y convierte los dropdowns
+   en acordeones estáticos (`position: static`) abiertos mediante la clase `.open`. */
 @media (max-width: 992px) {
     .langbar-institucional-tag {
         display: none;
@@ -849,7 +917,8 @@ iframe.goog-te-banner-frame,
     }
 }
 
-/* Botón Flotante de WhatsApp */
+/* Botón Flotante de WhatsApp (z-index: 9990 — sobre header/dropdowns, bajo modales 99999).
+   El halo pulsante vive en `::before` con `z-index: -1` respecto al botón circular. */
 .whatsapp-float {
     position: fixed !important;
     bottom: 25px !important;
@@ -949,6 +1018,17 @@ iframe.goog-te-banner-frame,
 
 /* ==========================================================================
    2. ANIMACIÓN DE TEXTO Y SECCIONES (FADE-UP LIMPIO)
+   ==========================================================================
+   ADVERTENCIA CRÍTICA DE STACKING CONTEXT / CONTAINING BLOCK:
+   - `.fold-reveal` aplica `transform: translateY(...)` y `will-change: opacity, transform`
+     (incluso en estado `.revealed` conserva `transform: translateY(0) !important`).
+   - Según la especificación CSS, cualquier ancestro con `transform` distinto de `none`
+     o `will-change: transform` crea un nuevo *containing block* y *stacking context*
+     para descendientes con `position: fixed`.
+   - CONSECUENCIA: Todos los modales flotantes (`.ficha-modal-backdrop`, lightbox,
+     vista previa de noticias) DEBEN montarse o reubicarse en `document.body` desde JS;
+     si permanecieran dentro de una sección `.fold-reveal`, quedarían atrapados en el
+     recorte y nivel de apilamiento de dicha sección.
    ========================================================================== */
 .fold-reveal {
     opacity: 0;
@@ -976,6 +1056,13 @@ iframe.goog-te-banner-frame,
 
 /* ==========================================================================
    3. BANNER ROTATIVO (ESTILO OFICIAL ALCASA.COM.VE — RESPONSIVE REAL)
+   ==========================================================================
+   - Proporción panorámica `aspect-ratio: 16 / 6` acotada con min/max-height
+     (cambia a 16/7 en <= 1024px y 4/3 en <= 768px) para evitar saltos de layout.
+   - Apilamiento interno: slides inactivos (0) -> slide activo crossfade (1) ->
+     overlay radial corporativo (2) -> contenido centrado (3) -> controles e
+     indicadores (10). `.slider-controls` usa `pointer-events: none` (con `all`
+     solo en `.slider-btn`) para no bloquear clics sobre el CTA central.
    ========================================================================== */
 .alcoa-hero {
     position: relative;
@@ -1179,6 +1266,12 @@ iframe.goog-te-banner-frame,
 
 /* ==========================================================================
    5. SECCIÓN EMPRESA ("MÁS QUE UNA SIMPLE EMPRESA")
+   ==========================================================================
+   Tarjeta institucional con pestañas interactivas (`.empresa-tab-btn` /
+   `.empresa-tab-pane`) y layout de 2 columnas (`.empresa-body-layout`) que
+   mantiene fija la mascota corporativa (235px) a la derecha mientras cambia
+   el contenido de cada pestaña a la izquierda (`minmax(0, 1fr)` + `min-width: 0`
+   evita que grillas internas desborden la columna fluida).
    ========================================================================== */
 .empresa-section {
     background: #ffffff;
@@ -1380,6 +1473,10 @@ iframe.goog-te-banner-frame,
 
 /* ==========================================================================
    6. CATÁLOGO DE PRODUCTOS, GLOWING CARDS Y FICHA TÉCNICA
+   ==========================================================================
+   Agrupa los filtros por línea de producto, tarjetas oscuras con capa de fondo
+   animada (`.glowing-card-exact`: bg z=0, degradado overlay z=1, body z=2)
+   y los paneles expandibles inline compartidos por fichas técnicas y noticias.
    ========================================================================== */
 .product-filter-bar {
     display: flex;
@@ -1785,6 +1882,13 @@ iframe.goog-te-banner-frame,
 
 /* ==========================================================================
    6B. VITRINA DE 2 PRODUCTOS DESTACADOS EN INICIO + PÁGINA DE 32 PRODUCTOS EN ORDEN
+   ==========================================================================
+   - En `/index.html`: vitrina de 2 columnas (`.home-featured-products-grid`) +
+     banner CTA hacia el catálogo completo. Las fotos usan `object-fit: contain`
+     sobre fondo claro para no recortar perfiles/bobinas industriales.
+   - En `/productos.html`: cabecera de áreas industriales (3 columnas), barra
+     de búsqueda/conteo y grilla fluida `.catalogo-ordered-grid` con chips de
+     códigos, tablas técnicas y botones de ficha/cotización.
    ========================================================================== */
 .home-featured-products-grid {
     display: grid;
@@ -2471,6 +2575,9 @@ iframe.goog-te-banner-frame,
 
 /* ==========================================================================
    7. PREGUNTAS FRECUENTES (FAQ)
+   ==========================================================================
+   Acordeón puro CSS activado por clase `.open` desde JS: rota `.faq-icon`
+   180° y expande `.faq-answer` mediante transición de `max-height` (0 -> 260px).
    ========================================================================== */
 .faq-box {
     background: #ffffff;
@@ -2552,7 +2659,16 @@ iframe.goog-te-banner-frame,
 }
 
 /* ==========================================================================
-   8. PULSO INDUSTRIAL CVG ALCASA (TOP 10 NOTICIAS: 1 DESTACADA + 9 EN GRILLA 3x3)
+   8. PULSO INDUSTRIAL CVG ALCASA — SALA DE PRENSA Y GESTIÓN EDITORIAL
+   ==========================================================================
+   Contiene:
+   - Barra de estado API y paneles administrativos de acceso/edición CRUD.
+   - Lista horizontal apilada (`.prensa-api-card`): minicarátula lateral fija
+     de 175x124px con `object-fit: cover; object-position: center top` (preserva
+     rostros) + metadatos + titular/extracto truncados a 2 líneas + acciones.
+   - Visor rápido inline (`.noticia-detail-panel`, sobreescribe el fondo oscuro
+     base de sección 6 con degradado institucional azul), fallback `<iframe>`
+     y estilos de encabezado para la página dedicada `/prensa.html`.
    ========================================================================== */
 .prensa-kicker-badge {
     display: inline-flex;
@@ -3173,6 +3289,11 @@ iframe.goog-te-banner-frame,
 
 /* ==========================================================================
    9. OPORTUNIDADES LABORALES (CAPTACIÓN DE TALENTO Y CV)
+   ==========================================================================
+   Grilla de 2 columnas (tarjeta informativa azul + formulario de postulación CV).
+   `.cv-file-dropzone` superpone un `<input type="file">` transparente (`inset: 0;
+   opacity: 0`) sobre toda el área punteada para habilitar clic y drag-and-drop
+   nativos sin depender de botones ocultos.
    ========================================================================== */
 .oportunidades-section {
     background: #ffffff;
@@ -3498,7 +3619,17 @@ iframe.goog-te-banner-frame,
 }
 
 /* ==========================================================================
-   11. FOOTER INSTITUCIONAL, CAJA OAC & FORMULARIO DE CONTACTO
+   11. FOOTER INSTITUCIONAL, CAJA OAC & FORMULARIO DE CONTACTO (TEMA BASE OSCURO)
+   ==========================================================================
+   Define la apariencia base sobre fondo azul institucional del `<footer>`:
+   - Caja destacada de Oficina de Atención al Ciudadano (`.atencion-ciudadano-box`)
+     con icono pulsante (`@keyframes pulseCiudadano`).
+   - Formulario `.contacto-form-wrapper` en tema oscuro translúcido (en la banda
+     dedicada `#contacto-directo`, la Sección 15 sobreescribe estos controles a
+     tema claro de alto contraste).
+   - Mensajes de validación `.contacto-mensaje` con variantes específicas para
+     superficie clara dentro de `.cv-form`.
+   - Grilla corporativa de 4 columnas (`.footer-grid`) y cierre `.footer-bottom`.
    ========================================================================== */
 footer {
     background: linear-gradient(135deg, var(--alcasa-blue) 0%, var(--alcasa-blue-dark) 100%);
@@ -3851,6 +3982,13 @@ footer {
 
 /* ==========================================================================
    12. RESPONSIVE INTEGRAL (TABLETS Y MÓVILES)
+   ==========================================================================
+   Escalera de breakpoints globales del portal (complementada por `@media`
+   locales en Header, Productos, Galería/Modales y Coverflow/Contacto):
+   - <= 1024px: compacta paddings, cambia Hero a 16/7 y footer a 2 columnas.
+   - <= 992px : colapsa Empresa (mascota debajo), Oportunidades y Clientes a 1 col.
+   - <= 768px : Hero 4/3, formularios/fichas/footer a 1 col, CTAs a ancho completo.
+   - <= 600px : Valores, FAQ y glowing cards en columna centrada.
    ========================================================================== */
 @media (max-width: 1024px) {
     .container { padding: 0 30px; }
@@ -3924,6 +4062,10 @@ footer {
 
 /* ==========================================================================
    13. CARRUSEL DE IMÁGENES EN MINIATURAS Y VISTA DETALLE (HASTA 20 IMÁGENES)
+   ==========================================================================
+   Crossfade absoluto dentro de `.prensa-thumb-carousel`: las diapositivas
+   inactivas permanecen en `opacity: 0; pointer-events: none` mientras `.active`
+   habilita opacidad y eventos; flechas y puntos flotan en `z-index: 4`.
    ========================================================================== */
 .prensa-thumb-carousel {
     position: relative;
@@ -4060,7 +4202,18 @@ footer {
 }
 
 /* ==========================================================================
-   VENTANA FLOTANTE (MODAL) DE FICHA TÉCNICA DETALLADA Y REPRODUCTOR DE VIDEO
+   13B. VENTANA FLOTANTE (MODAL) DE FICHA TÉCNICA DETALLADA Y REPRODUCTOR DE VIDEO
+   ==========================================================================
+   Arquitectura y stacking context:
+   - `.ficha-modal-backdrop` fuerza `position: fixed !important; z-index: 99999 !important`
+     con `100vw x 100vh` y `backdrop-filter: blur(8px)` para cubrir todo el viewport
+     por encima del header (1000) y WhatsApp (9990).
+   - REQUISITO DE DOM: Debe residir como hijo directo de `document.body` (el JS
+     reubica estos nodos al abrirlos) para escapar del *containing block* creado
+     por `transform` en secciones `.fold-reveal` (ver Sección 2).
+   - Nota de cascada: Los colores oscuros declarados aquí conforman la base
+     estructural y son sobreescritos por el bloque "Tema Claro de Ventanas
+     Flotantes" más abajo (línea ~5350).
    ========================================================================== */
 .ficha-modal-backdrop {
     position: fixed !important;
@@ -4675,7 +4828,10 @@ footer {
     color: #ffffff;
 }
 
-/* Lightbox de Fotografías en /galeria.html e /index.html */
+/* Lightbox de Fotografías en /galeria.html e /index.html:
+   Reutiliza `.ficha-modal-backdrop` / `.ficha-modal-dialog` ampliado a 94vw (máx 1280px).
+   Por defecto escala la foto con `object-fit: contain` (máx 72vh); al hacer clic
+   alterna `.is-native-res` para inspección píxel a píxel 1:1. */
 .galeria-lightbox-dialog {
     max-width: min(94vw, 1280px);
 }
@@ -4717,7 +4873,10 @@ footer {
     cursor: zoom-in;
 }
 
-/* Modo resolución original 1:1 (imagen íntegra píxel a píxel sin escalado) */
+/* Modo resolución original 1:1 (imagen íntegra píxel a píxel sin escalado):
+   Elimina `max-width`/`max-height`, habilita scroll bidireccional (`overflow: auto`)
+   y cambia las flechas `.galeria-lightbox-nav` a `position: sticky` para que sigan
+   visibles al desplazarse sobre fotografías industriales de alta resolución. */
 .galeria-lightbox-stage.is-native-res {
     overflow: auto;
     align-items: flex-start;
@@ -4787,7 +4946,10 @@ footer {
     display: block;
 }
 
-/* Serie Especial Colada Continua (miniaturas horizontales compactas; vista completa en Lightbox) */
+/* Serie Especial Colada Continua (miniaturas horizontales compactas 16:10 / 152px):
+   Usa `object-position: center 22%` para centrar la zona superior de maquinaria y
+   operadores en fotografías verticales/retrato sin cortar encuadres clave; la foto
+   completa sin recorte se visualiza en el Lightbox 1:1. */
 .galeria-colada-section {
     margin-top: 34px;
 }
@@ -5023,7 +5185,10 @@ footer {
     padding: 0 4px;
 }
 
-/* Botones de Alto Contraste en Ventanas Emergentes (Modales) y Banners */
+/* Botones de Alto Contraste en Ventanas Emergentes (Modales) y Banners:
+   `.btn-prensa-quickview-sm` aquí sobreescribe la variante blanca de la Sección 8
+   para aumentar legibilidad; `.btn-modal-secondary` y `.btn-modal-close` luego son
+   re-estilizados al tema claro en el bloque Override siguiente. */
 .btn-modal-secondary,
 .ficha-modal-dialog .ficha-actions .btn-outline-corp {
     display: inline-flex;
@@ -5171,8 +5336,13 @@ footer {
 }
 
 /* ==========================================================================
-   TEMA CLARO DE VENTANAS FLOTANTES (FICHA, NOTICIA, VIDEO Y GALERÍA)
-   Fondo blanco, cabecera azul institucional y acentos acero.
+   OVERRIDE: TEMA CLARO DE VENTANAS FLOTANTES (FICHA, NOTICIA, VIDEO Y GALERÍA)
+   ==========================================================================
+   Sobreescribe intencionalmente por orden de cascada el tema oscuro base de
+   la Sección 13B (`.ficha-modal-dialog`, `.btn-modal-secondary`, `.btn-modal-close`)
+   para mostrar superficie blanca, cabecera azul institucional y acentos acero,
+   manteniendo oscuro únicamente `.galeria-lightbox-stage` (#0b1628) para máximo
+   contraste fotográfico.
    ========================================================================== */
 .ficha-modal-backdrop {
     background: rgba(2, 26, 58, 0.78);
@@ -5429,6 +5599,7 @@ footer {
     color: #054a91 !important;
 }
 
+/* Responsive de Galería, Dashboard industrial y Modales flotantes (820px, 960px, 600px) */
 @media (max-width: 820px) {
     .noticia-modal-dialog .noticia-detail-body,
     .noticia-modal-dialog .noticia-panel-body {
@@ -5498,6 +5669,14 @@ footer {
 
 /* ==========================================================================
    14. CARRUSEL COVERFLOW 3D DE GALERÍA EN INICIO (#homeGaleriaCoverflow)
+   ==========================================================================
+   Carrusel interactivo controlado por atributo `data-offset` asignado vía JS
+   (`0`, `±1`, `±2`, `±3`, `far-left`, `far-right`).
+   - Todas las tarjetas parten centradas (`top: 50%; left: 50%`) con `aspect-ratio: 4/3`.
+   - El apilamiento `z-index` estrictamente decreciente desde el centro (10 -> 8 ->
+     6 -> 4 -> 1) garantiza perspectiva simétrica sin solapamiento inverso; las
+     flechas `.galeria-coverflow-nav` flotan en `z-index: 15`.
+   - En `<= 1024px` se ocultan `±3` y en `<= 640px` se ocultan `±2` y `±3`.
    ========================================================================== */
 .galeria-coverflow {
     background: linear-gradient(180deg, #ffffff 0%, #f7faff 100%);
@@ -5788,6 +5967,15 @@ footer {
 
 /* ==========================================================================
    15. DIFERENCIACIÓN VISUAL: BANDA OAC VS. BANDA CONTÁCTANOS DIRECTAMENTE
+   ==========================================================================
+   Separa semántica y visualmente ambos canales al pie del portal:
+   - `scroll-margin-top: 120px` evita que el header sticky cubra el inicio de
+     la sección al navegar por anclas (`#oac-ciudadano`, `#contacto-directo`).
+   - Banda 1 (`.oac-band-section`): degradado azul institucional profundo para
+     el Sistema de Atención al Ciudadano (OAC).
+   - Banda 2 (`.contacto-band-section`): superficie clara elevada con tarjeta
+     bipartita (`.contacto-directo-card`) que sobreescribe el formulario oscuro
+     heredado de la Sección 11 a un tema claro nítido.
    ========================================================================== */
 #oac-ciudadano,
 #contacto-directo {
@@ -6146,6 +6334,7 @@ footer {
     background: rgba(239, 68, 68, 0.12);
 }
 
+/* Responsive de Coverflow 3D (#homeGaleriaCoverflow) y Bandas OAC / Contacto (1024px, 768px, 640px) */
 @media (max-width: 1024px) {
     .galeria-coverflow-card {
         width: clamp(240px, 42vw, 370px);

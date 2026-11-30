@@ -1,7 +1,17 @@
 <?php
 /**
- * Endpoints REST de WordPress bajo /wp-json/alcasa/v1/.
- * Reemplaza api/contacto.php, api/cv.php, api/noticias.php y añade /contenido, /cumpleaneros y /health.
+ * Endpoints REST de WordPress bajo `/wp-json/alcasa/v1/`.
+ * Reemplaza los scripts legados `api/contacto.php`, `api/cv.php`, `api/noticias.php`
+ * y añade `/contenido`, `/cumpleaneros` y `/health`.
+ *
+ * Modelo de seguridad:
+ * - Rutas públicas (`permission_callback => '__return_true'`): formularios de ingreso
+ *   (`POST /contacto`, `POST /cv`) y consultas de solo lectura (`/noticias`, `/contenido`, `/cumpleaneros`).
+ * - Los formularios POST públicos no requieren sesión WordPress ni nonce de usuario autenticado,
+ *   por lo que se protegen mediante rate-limiting por hash de IP en transients (`12 req / 10 min`),
+ *   sanitización estricta, validación de correo/campos obligatorios y validación binaria del CV.
+ * - Ruta protegida: `GET /health` exige `manage_options` (requiere autenticación WP: cookie + `X-WP-Nonce`
+ *   o Application Password) para no filtrar estado interno de infraestructura a terceros.
  *
  * @package CVG_Alcasa_Core
  */
@@ -12,15 +22,26 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class CVG_Alcasa_REST_API {
 
+	/** Namespace base de la API REST (`/wp-json/alcasa/v1`). */
 	const NAMESPACE_V1   = 'alcasa/v1';
+	/** Máximo de envíos permitidos por IP hash y bucket dentro de la ventana `RATE_LIMIT_TTL`. */
 	const RATE_LIMIT_MAX = 12;
+	/** Ventana deslizante del contador de rate-limit en segundos (10 minutos). */
 	const RATE_LIMIT_TTL = 600; // 10 minutos
 
+	/**
+	 * Engancha el registro de rutas en el ciclo estándar `rest_api_init`.
+	 */
 	public static function register(): void {
 		add_action( 'rest_api_init', array( __CLASS__, 'register_routes' ) );
 	}
 
+	/**
+	 * Registra todas las rutas del namespace `alcasa/v1`.
+	 * La sanitización y validación detallada de parámetros se ejecuta explícitamente en cada handler.
+	 */
 	public static function register_routes(): void {
+		// Público (POST): recepción de contactos comerciales con rate-limit por IP.
 		register_rest_route(
 			self::NAMESPACE_V1,
 			'/contacto',
@@ -31,6 +52,7 @@ class CVG_Alcasa_REST_API {
 			)
 		);
 
+		// Público (POST multipart/form-data): recepción de postulaciones laborales con archivo CV.
 		register_rest_route(
 			self::NAMESPACE_V1,
 			'/cv',
@@ -41,6 +63,7 @@ class CVG_Alcasa_REST_API {
 			)
 		);
 
+		// Público (GET): proxy cacheado de noticias (listado paginado o detalle por `?id=`).
 		register_rest_route(
 			self::NAMESPACE_V1,
 			'/noticias',
@@ -51,6 +74,7 @@ class CVG_Alcasa_REST_API {
 			)
 		);
 
+		// Público (GET): configuración y contenido institucional servido desde `contenido.json`.
 		register_rest_route(
 			self::NAMESPACE_V1,
 			'/contenido',
@@ -61,6 +85,7 @@ class CVG_Alcasa_REST_API {
 			)
 		);
 
+		// Público (GET): padrón de cumpleañeros desde `cumpleaneros.json` con filtro opcional `?mes=&dia=`.
 		register_rest_route(
 			self::NAMESPACE_V1,
 			'/cumpleaneros',
@@ -71,6 +96,7 @@ class CVG_Alcasa_REST_API {
 			)
 		);
 
+		// Privado (GET): diagnóstico operativo restringido exclusivamente a administradores (`manage_options`).
 		register_rest_route(
 			self::NAMESPACE_V1,
 			'/health',
@@ -84,6 +110,15 @@ class CVG_Alcasa_REST_API {
 		);
 	}
 
+	/**
+	 * Control de tasa por bucket (`contacto` / `cv`) e IP seudonimizada usando Transients.
+	 *
+	 * Nota: Al llamar `set_transient()` con TTL completo en cada incremento, la ventana de bloqueo
+	 * se comporta de forma deslizante hasta que cesen las solicitudes durante `RATE_LIMIT_TTL`.
+	 *
+	 * @param string $bucket Nombre lógico del endpoint a limitar.
+	 * @return bool `true` si la solicitud está dentro del límite; `false` para responder HTTP 429.
+	 */
 	private static function check_rate_limit( string $bucket ): bool {
 		$key   = 'alcasa_rl_' . $bucket . '_' . cvg_alcasa_core_client_ip_hash();
 		$count = (int) get_transient( $key );
@@ -94,6 +129,10 @@ class CVG_Alcasa_REST_API {
 		return true;
 	}
 
+	/**
+	 * Envía una notificación opcional por `wp_mail()` si existe un correo configurado en constante o env.
+	 * Falla en silencio (no-op) cuando el destinatario no está configurado o no pasa `is_email()`.
+	 */
 	private static function maybe_notify( string $const_name, string $subject, string $body ): void {
 		$to = defined( $const_name ) ? (string) constant( $const_name ) : '';
 		if ( '' === $to ) {
@@ -106,6 +145,15 @@ class CVG_Alcasa_REST_API {
 		}
 	}
 
+	/**
+	 * Handler de `POST /wp-json/alcasa/v1/contacto`.
+	 *
+	 * Códigos HTTP:
+	 * - `200`: registro persistido en MySQL (`success: true`, `id`).
+	 * - `400`: falta nombre o el correo no cumple `is_email()`.
+	 * - `429`: exceso de solicitudes dentro de la ventana de rate-limit.
+	 * - `500`: error al insertar en `$wpdb`.
+	 */
 	public static function handle_contacto( WP_REST_Request $request ): WP_REST_Response {
 		if ( ! self::check_rate_limit( 'contacto' ) ) {
 			return new WP_REST_Response(
@@ -117,6 +165,7 @@ class CVG_Alcasa_REST_API {
 			);
 		}
 
+		// Sanitización y truncamiento multibyte alineado con las longitudes de columnas MySQL.
 		$nombre     = mb_substr( sanitize_text_field( (string) $request->get_param( 'nombre' ) ), 0, 120 );
 		$correo     = sanitize_email( (string) $request->get_param( 'correo' ) );
 		$empresa    = mb_substr( sanitize_text_field( (string) $request->get_param( 'empresa' ) ), 0, 120 );
@@ -170,6 +219,15 @@ class CVG_Alcasa_REST_API {
 		);
 	}
 
+	/**
+	 * Handler de `POST /wp-json/alcasa/v1/cv` (carga multipart de postulación + archivo `cv_archivo`).
+	 *
+	 * Flujo transaccional entre disco y BD:
+	 * 1. Aplica rate-limit (`429`) y valida campos obligatorios (`400`).
+	 * 2. Delega validación de extensión/tamaño/MIME y guardado privado a `CVG_Alcasa_CV_Storage::store_upload()`.
+	 * 3. Inserta metadatos en MySQL; si el `INSERT` falla (`500`), ejecuta rollback borrando el archivo
+	 *    recién guardado para no dejar archivos huérfanos en el almacenamiento privado.
+	 */
 	public static function handle_cv( WP_REST_Request $request ): WP_REST_Response {
 		if ( ! self::check_rate_limit( 'cv' ) ) {
 			return new WP_REST_Response(
@@ -230,6 +288,7 @@ class CVG_Alcasa_REST_API {
 			)
 		);
 
+		// Rollback en disco si falló la persistencia en MySQL para evitar archivos huérfanos.
 		if ( $id <= 0 ) {
 			CVG_Alcasa_CV_Storage::delete_file( $saved['archivo'] );
 			return new WP_REST_Response(
@@ -258,6 +317,10 @@ class CVG_Alcasa_REST_API {
 		);
 	}
 
+	/**
+	 * Handler de `GET /wp-json/alcasa/v1/noticias`.
+	 * Despacha a detalle individual si recibe `?id=` (404 si no existe) o al listado paginado/filtrado.
+	 */
 	public static function handle_noticias( WP_REST_Request $request ): WP_REST_Response {
 		$req_id   = trim( (string) $request->get_param( 'id' ) );
 		$no_cache = ! empty( $request->get_param( 'nocache' ) );
@@ -284,6 +347,10 @@ class CVG_Alcasa_REST_API {
 		return new WP_REST_Response( $data, 200 );
 	}
 
+	/**
+	 * Handler de `GET /wp-json/alcasa/v1/contenido`.
+	 * Sirve `contenido.json` desde el directorio de datos compartido (`404` si falta, `500` si el JSON está corrupto).
+	 */
 	public static function handle_contenido(): WP_REST_Response {
 		$file = cvg_alcasa_core_data_dir() . '/contenido.json';
 		if ( ! is_readable( $file ) ) {
@@ -297,6 +364,13 @@ class CVG_Alcasa_REST_API {
 		return new WP_REST_Response( $json, 200 );
 	}
 
+	/**
+	 * Handler de `GET /wp-json/alcasa/v1/cumpleaneros`.
+	 *
+	 * Si `cumpleaneros.json` aún no está desplegado en disco, responde `200` con una lista vacía y
+	 * mensaje institucional de cortesía para evitar errores visibles en el frontend.
+	 * Cuando se envía `?mes=1..12` (y opcionalmente `?dia=1..31`), filtra el arreglo en el servidor.
+	 */
 	public static function handle_cumpleaneros( WP_REST_Request $request ): WP_REST_Response {
 		$file = cvg_alcasa_core_data_dir() . '/cumpleaneros.json';
 		if ( ! is_readable( $file ) ) {
@@ -340,6 +414,11 @@ class CVG_Alcasa_REST_API {
 		return new WP_REST_Response( $json, 200 );
 	}
 
+	/**
+	 * Handler protegido de `GET /wp-json/alcasa/v1/health` (requiere `manage_options`).
+	 * Consolida telemetría de versión, conteos de BD, estado del almacenamiento privado de CVs,
+	 * conectividad hacia `:5001` y disponibilidad del directorio de datos compartidos.
+	 */
 	public static function handle_health(): WP_REST_Response {
 		$counts  = CVG_Alcasa_DB::counts();
 		$storage = CVG_Alcasa_CV_Storage::health_status();

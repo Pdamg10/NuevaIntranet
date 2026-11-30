@@ -1,7 +1,14 @@
 <?php
 /**
  * Almacenamiento privado y validación estricta de Síntesis Curriculares (PDF/DOC/DOCX <= 10 MB).
- * Nunca expone archivos por HTTP directo; las descargas pasan por admin-post.php con manage_options.
+ *
+ * Arquitectura de seguridad:
+ * - Prioriza almacenar archivos en disco FUERA de la raíz web pública (p. ej. `/home/site/alcasa-private`
+ *   en Azure App Service Linux o ruta configurada en `ALCASA_PRIVATE_STORAGE`).
+ * - Cuando cae en el fallback dentro de `wp-content/uploads/alcasa-private`, crea `.htaccess`
+ *   (Apache 2.2/2.4) e `index.php` para bloquear descargas directas y listado de directorios.
+ * - Las descargas nunca ocurren por URL directa; siempre pasan por `admin-post.php` validando
+ *   capacidad `manage_options`, nonce por registro y resolución anti path-traversal.
  *
  * @package CVG_Alcasa_Core
  */
@@ -12,8 +19,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class CVG_Alcasa_CV_Storage {
 
+	/** Límite máximo de carga por archivo: 10 MiB exactos (10 * 1024 * 1024). */
 	const MAX_BYTES = 10485760; // 10 MB
 
+	/**
+	 * Mapa de extensiones permitidas y sus tipos MIME aceptados al inspeccionar el binario.
+	 * Nota: DOC/DOCX incluyen `application/octet-stream` y `application/zip` porque algunas
+	 * versiones de libmagic/finfo reportan esos MIME para documentos Office válidos.
+	 */
 	const ALLOWED_MIMES = array(
 		'pdf'  => array( 'application/pdf' ),
 		'doc'  => array( 'application/msword', 'application/octet-stream', 'application/vnd.ms-office' ),
@@ -26,6 +39,14 @@ class CVG_Alcasa_CV_Storage {
 
 	/**
 	 * Devuelve el directorio privado de almacenamiento de CVs (fuera de la raíz web cuando es posible).
+	 *
+	 * Orden de resolución:
+	 * 1. Constante PHP `ALCASA_PRIVATE_STORAGE` (wp-config.php).
+	 * 2. Variable de entorno `ALCASA_PRIVATE_STORAGE`.
+	 * 3. `/home/site/alcasa-private` (almacenamiento persistente fuera de `wwwroot` en Azure App Service Linux).
+	 * 4. Fallback en `wp-content/uploads/alcasa-private` (requiere protección de servidor web).
+	 *
+	 * @return string Ruta absoluta al subdirectorio `/cv`.
 	 */
 	public static function base_dir(): string {
 		$root = '';
@@ -52,7 +73,14 @@ class CVG_Alcasa_CV_Storage {
 	}
 
 	/**
-	 * Crea y protege el directorio privado (.htaccess + index.php en caso de fallback dentro de uploads).
+	 * Crea y protege el directorio privado (`.htaccess` + `index.php` en caso de fallback dentro de uploads).
+	 *
+	 * Escribe directivas compatibles tanto con Apache 2.4 (`mod_authz_core`) como con Apache 2.2
+	 * y coloca archivos `index.php` vacíos en el directorio padre y en `/cv` para prevenir indexación.
+	 * En servidores Nginx/IIS el bloqueo HTTP directo depende de que `base_dir()` esté fuera de `ABSPATH`
+	 * o de reglas equivalentes en la configuración del servidor.
+	 *
+	 * @return bool `true` si el directorio existe y tiene permisos de escritura.
 	 */
 	public static function ensure_private_directory(): bool {
 		$dir = self::base_dir();
@@ -80,10 +108,19 @@ class CVG_Alcasa_CV_Storage {
 	}
 
 	/**
-	 * Valida y guarda un archivo subido en $_FILES['cv_archivo'].
+	 * Valida y guarda un archivo subido en `$_FILES['cv_archivo']`.
 	 *
-	 * @param array $file Elemento de $_FILES.
-	 * @return array|WP_Error Datos del archivo guardado o WP_Error.
+	 * Pipeline de validación y almacenamiento:
+	 * 1. Verifica ausencia de errores PHP de carga (`UPLOAD_ERR_OK`) y tamaño en `(0, MAX_BYTES]`.
+	 * 2. Sanitiza el nombre original y valida la extensión contra la lista blanca `ALLOWED_MIMES`.
+	 * 3. Confirma con `is_uploaded_file()` que la ruta temporal proviene legítimamente de un POST multipart.
+	 * 4. Inspecciona el tipo MIME real del binario vía `finfo` (o `$file['type']` si falta la extensión).
+	 * 5. Genera un nombre determinísticamente validable (`YYYYMMDD-HHMMSS-<8hex>.<ext>`) para evitar
+	 *    colisiones, caracteres peligrosos o exposición del nombre original en disco.
+	 * 6. Mueve el archivo con `move_uploaded_file()` y restringe permisos a `0640` (sin acceso a `others`).
+	 *
+	 * @param array $file Elemento de `$_FILES` recibido desde `WP_REST_Request::get_file_params()`.
+	 * @return array|WP_Error Datos (`archivo`, `archivo_original`, `archivo_tamano`) o `WP_Error` con código HTTP.
 	 */
 	public static function store_upload( array $file ) {
 		if ( empty( $file ) || ! isset( $file['error'] ) || UPLOAD_ERR_OK !== (int) $file['error'] ) {
@@ -106,6 +143,7 @@ class CVG_Alcasa_CV_Storage {
 			return new WP_Error( 'cv_invalid', 'Archivo de carga inválido.', array( 'status' => 400 ) );
 		}
 
+		// Prioriza detección de MIME del lado servidor (`fileinfo`) sobre la cabecera Content-Type del navegador.
 		$mime = '';
 		if ( class_exists( 'finfo' ) ) {
 			$finfo = new finfo( FILEINFO_MIME_TYPE );
@@ -122,6 +160,7 @@ class CVG_Alcasa_CV_Storage {
 			return new WP_Error( 'cv_storage', 'No se pudo inicializar el almacenamiento privado de archivos.', array( 'status' => 500 ) );
 		}
 
+		// Entropía aleatoria de 4 bytes (8 caracteres hexadecimales) para el formato exigido por `resolve_safe_path()`.
 		try {
 			$rand = bin2hex( random_bytes( 4 ) );
 		} catch ( Exception $e ) {
@@ -145,7 +184,18 @@ class CVG_Alcasa_CV_Storage {
 	}
 
 	/**
-	 * Resuelve de forma segura la ruta absoluta de un CV (protegido contra path traversal).
+	 * Resuelve de forma segura la ruta absoluta de un CV (protegido contra path traversal y symlinks).
+	 *
+	 * Capas de contención:
+	 * 1. `basename()` descarta cualquier componente de directorio (`../`, barras).
+	 * 2. Expresión regular estricta: solo acepta el patrón exacto generado por `store_upload()`.
+	 * 3. `realpath()` resuelve enlaces simbólicos y rutas canónicas tanto del directorio base como del archivo.
+	 * 4. Comprueba que `$file_real` comience estrictamente con `$dir_real . DIRECTORY_SEPARATOR`
+	 *    (el separador final impide bypass por directorios hermanos con prefijo común, p. ej. `/cv-otros`).
+	 * 5. Verifica que sea un archivo regular legible (`is_file` + `is_readable`).
+	 *
+	 * @param string $filename Nombre interno almacenado en la columna `archivo`.
+	 * @return string|null Ruta absoluta canónica lista para lectura/borrado, o `null` si es inválida/inexistente.
 	 */
 	public static function resolve_safe_path( string $filename ): ?string {
 		$base = basename( $filename );
@@ -169,6 +219,10 @@ class CVG_Alcasa_CV_Storage {
 		return $file_real;
 	}
 
+	/**
+	 * Elimina de forma segura un archivo CV tras validar su ruta canónica con `resolve_safe_path()`.
+	 * Se invoca al borrar una postulación o al hacer rollback si falla el `INSERT` en MySQL.
+	 */
 	public static function delete_file( string $filename ): bool {
 		$path = self::resolve_safe_path( $filename );
 		if ( null === $path ) {
@@ -177,6 +231,14 @@ class CVG_Alcasa_CV_Storage {
 		return @unlink( $path );
 	}
 
+	/**
+	 * Reporta el estado operativo del almacenamiento para `/wp-json/alcasa/v1/health` y la pestaña Sistema.
+	 *
+	 * Indica si el directorio es escribible y si efectivamente reside fuera de `ABSPATH` (modo óptimo
+	 * `private-outside-wwwroot`) o dentro de `uploads` protegido por `.htaccess`.
+	 *
+	 * @return array{writable:bool, outside_wwwroot:bool, storage_mode:string}
+	 */
 	public static function health_status(): array {
 		$dir = self::base_dir();
 		$ok  = self::ensure_private_directory();
