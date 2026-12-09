@@ -47,14 +47,23 @@
     }
 
     /**
-     * Escapa texto plano a entidades HTML seguras contra XSS al construir marcado
-     * dinámico con innerHTML. Delega el escape al parser nativo del navegador
-     * asignando a textContent y leyendo innerHTML.
+     * Escapa caracteres críticos HTML (`&`, `<`, `>`, `"`, `'`) para prevenir XSS
+     * tanto en contenido textual como dentro de atributos entrecomillados.
      */
     function esc(s) {
-        var d = document.createElement('div');
-        d.textContent = s == null ? '' : String(s);
-        return d.innerHTML;
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    /**
+     * Valida esquemas de URL seguros (permite solo `http:`, `https:`, `/` o `#`, bloqueando `javascript:`/`data:`).
+     */
+    function safeUrl(u, fallback) {
+        var s = String(u == null ? '' : u).trim();
+        if (!s) return fallback || '#';
+        if (/^(https?:\/\/|\/(?!\/)|#)/i.test(s)) return s;
+        return fallback || '#';
     }
 
     /**
@@ -248,7 +257,7 @@
 
         if (!document.querySelector('script[src*="translate_a/element.js"]')) {
             var s = document.createElement('script');
-            s.src = '//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+            s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
             s.async = true;
             document.head.appendChild(s);
         }
@@ -411,7 +420,7 @@
     // Evita inyectar chrome público en paneles administrativos independientes
     function isStandaloneBackofficePage() {
         var p = (window.location.pathname || '').toLowerCase();
-        return p.indexOf('redaccion') !== -1 || p.indexOf('contactos') !== -1;
+        return p.indexOf('contactos') !== -1;
     }
 
     /**
@@ -517,7 +526,7 @@
                                     '<ul class="dropdown-menu">' +
                                         '<li><a href="/index.html#prensa">Pulso Industrial (Top 10 Noticias)</a></li>' +
                                         '<li><a href="/prensa.html">Portal Pulso Industrial CVG Alcasa</a></li>' +
-                                        '<li><a href="/minimal.html">Periódico Digital CVG Alcasa (Vista Minimal)</a></li>' +
+                                        '<li><a href="/minimal.html">Periódico Digital CVG Alcasa</a></li>' +
                                     '</ul>' +
                                 '</li>' +
                                 '<li class="nav-item-has-dropdown ' + (isGaleria ? 'active' : '') + '">' +
@@ -526,14 +535,14 @@
                                         '<i class="fas fa-chevron-down dropdown-icon"></i>' +
                                     '</a>' +
                                     '<ul class="dropdown-menu">' +
-                                        '<li><a href="/galeria.html">Galería Completa (Videos y Fotos)</a></li>' +
+                                        '<li><a href="/galeria.html">Galería Completa</a></li>' +
                                         '<li><a href="/galeria.html?tipo=videos">Videos de Procesos Completos (4)</a></li>' +
                                         '<li><a href="/galeria.html?cat=Planta%20de%20Laminaci%C3%B3n">Planta de Laminación</a></li>' +
                                         '<li><a href="/galeria.html?cat=Planta%20de%20Fundici%C3%B3n">Planta de Fundición</a></li>' +
                                         '<li><a href="/galeria.html?cat=Planta%20de%20Extrusi%C3%B3n">Planta de Extrusión</a></li>' +
                                         '<li><a href="/galeria.html?cat=Compromiso%20Social">Compromiso Social e Instalaciones</a></li>' +
                                         '<li class="dropdown-divider"></li>' +
-                                        '<li><a href="/index.html#galeria">Vista Rápida en Inicio</a></li>' +
+                                        '<li><a href="/index.html#galeria">Vista Previa en Inicio</a></li>' +
                                     '</ul>' +
                                 '</li>' +
                                 '<li class="nav-item-has-dropdown">' +
@@ -791,7 +800,7 @@
                         '<div class="footer-col">' +
                             '<h4>Productos</h4>' +
                             '<ul>' +
-                                '<li><a href="/productos.html"><i class="fas fa-chevron-right"></i> Catálogo Completo (32)</a></li>' +
+                                '<li><a href="/productos.html"><i class="fas fa-chevron-right"></i> Catálogo Completo (33)</a></li>' +
                                 '<li><a href="/productos.html?linea=Fundición"><i class="fas fa-chevron-right"></i> Cilindros / Fundición</a></li>' +
                                 '<li><a href="/productos.html?linea=Extrusión"><i class="fas fa-chevron-right"></i> Perfilería / Extrusión</a></li>' +
                                 '<li><a href="/productos.html?linea=Laminación"><i class="fas fa-chevron-right"></i> Laminados / Laminación</a></li>' +
@@ -1205,7 +1214,7 @@
             });
         }
 
-        // Renderizado del Catálogo Completo Ordenado (#01 a #32) en /productos.html
+        // Renderizado del Catálogo Completo Ordenado (#01 a #33) en /productos.html
         var orderedGrid = $('#catalogoOrderedGrid');
         if (orderedGrid && Array.isArray(C.productos) && C.productos.length) {
             var countBar = $('#catalogoCountBar');
@@ -1496,24 +1505,22 @@
         var currentFilteredFotos = fotosList.slice();
         var activeLightboxList = coladaList;
 
-        // Mostrar siempre toda la galería completa salvo que exista barra de filtros activa
-        if (filterBtns.length) {
-            try {
-                var params = new URLSearchParams(window.location.search);
-                var catParam = params.get('cat');
-                var tipoParam = params.get('tipo');
-                if (tipoParam === 'videos' || tipoParam === 'fotos') {
-                    activeFilter = tipoParam;
-                } else if (catParam) {
-                    activeFilter = catParam;
-                }
-                if (activeFilter !== 'all') {
-                    filterBtns.forEach(function (b) {
-                        b.classList.toggle('active', b.getAttribute('data-filter') === activeFilter);
-                    });
-                }
-            } catch (e) {}
-        }
+        // Aplica filtros iniciales desde query string (?tipo=videos|fotos o ?cat=...) independientemente de la barra de botones
+        try {
+            var params = new URLSearchParams(window.location.search);
+            var catParam = params.get('cat');
+            var tipoParam = params.get('tipo');
+            if (tipoParam === 'videos' || tipoParam === 'fotos') {
+                activeFilter = tipoParam;
+            } else if (catParam) {
+                activeFilter = catParam;
+            }
+            if (activeFilter !== 'all' && filterBtns.length) {
+                filterBtns.forEach(function (b) {
+                    b.classList.toggle('active', b.getAttribute('data-filter') === activeFilter);
+                });
+            }
+        } catch (e) {}
 
         // Lightbox de fotografías en alta resolución (unificado para Colada Continua y Galería General).
         // Se adjunta a document.body para no heredar containing block de ancestros con transform.
@@ -2148,8 +2155,6 @@
         };
     }
 
-    var prensaAuthUser = null;
-
     /**
      * Genera el HTML de una tarjeta horizontal de noticia con mini-carrusel de hasta
      * 20 imágenes (la primera con loading="eager" y el resto lazy) y escape XSS vía esc().
@@ -2185,7 +2190,7 @@
                     '<button type="button" class="btn-prensa-quickview-sm" data-noticia-idx="' + idx + '" title="Ampliar comunicado y galería">' +
                         '<i class="fas fa-eye"></i> Vista rápida' +
                     '</button>' +
-                    '<a href="' + esc(n.url) + '" target="_blank" rel="noopener noreferrer" class="btn-prensa-card">' +
+                    '<a href="' + esc(safeUrl(n.url, '#')) + '" target="_blank" rel="noopener noreferrer" class="btn-prensa-card">' +
                         'Leer nota <i class="fas fa-arrow-right"></i>' +
                     '</a>' +
                 '</div>' +
@@ -2475,7 +2480,7 @@
             if (dtEl) dtEl.innerHTML = '<i class="fas fa-calendar-day"></i> ' + esc(n.fecha_solo) + ' &nbsp;|&nbsp; <i class="fas fa-clock"></i> ' + esc(n.hora_solo) + (n.autor ? ' &nbsp;|&nbsp; <i class="fas fa-user-pen"></i> ' + esc(n.autor) : '');
             if (titleEl) titleEl.textContent = n.titulo;
             if (textEl) textEl.textContent = n.cuerpo || n.resumen;
-            if (linkEl) linkEl.href = n.url;
+            if (linkEl) linkEl.href = safeUrl(n.url, '#');
 
             renderDetailSlide();
 
@@ -2596,31 +2601,6 @@
                     var idx = parseInt((card && card.getAttribute('data-noticia-idx')) || this.getAttribute('data-noticia-idx') || '0', 10);
                     var currSlide = card ? parseInt(card.getAttribute('data-curr-slide') || '0', 10) : 0;
                     abrirDetalleNoticia(idx, currSlide);
-                });
-            });
-
-            $$('.btn-prensa-del-sm', gridEl).forEach(function (btn) {
-                if (btn.dataset.boundDel === '1') return;
-                btn.dataset.boundDel = '1';
-                btn.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    var idx = parseInt(this.getAttribute('data-noticia-idx') || '0', 10);
-                    var n = todas[idx];
-                    if (!n || !confirm('¿Eliminar la noticia "' + n.titulo + '" de la Sala de Prensa?')) return;
-                    var fd = new FormData();
-                    fd.append('action', 'delete');
-                    fd.append('id', n.id || String(idx + 1));
-                    fetch('/api/prensa_admin.php?action=delete', { method: 'POST', body: fd })
-                        .then(function (r) { return r.json(); })
-                        .then(function (res) {
-                            if (res && res.success) {
-                                cargarListaNoticias(true);
-                            } else {
-                                alert((res && res.error) || 'No se pudo eliminar la noticia.');
-                            }
-                        })
-                        .catch(function () { alert('Error de conexión con el servidor PHP.'); });
                 });
             });
         }
@@ -2756,7 +2736,7 @@
                 })
                 .catch(function (err) {
                     if (msgContacto) {
-                        msgContacto.textContent = (err && err.error) || 'No se pudo enviar el mensaje.Verifica que el servidor PHP esté activo.';
+                        msgContacto.textContent = (err && err.error) || 'No se pudo enviar el mensaje. Verifica que el servidor PHP esté activo.';
                         msgContacto.className = 'contacto-mensaje error';
                     }
                 })
@@ -2932,7 +2912,6 @@
             .then(function (d) { C = d || {}; })
             .catch(function () { C = {}; })
             .then(function () {
-                renderHeader();
                 renderFooter();
                 BlurText.init();
                 initHeroSlider();

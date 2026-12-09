@@ -87,11 +87,15 @@ class CVG_Alcasa_Admin_Page {
 		);
 		$mime = $mime_map[ $ext ] ?? 'application/octet-stream';
 
+		while ( ob_get_level() > 0 ) {
+			ob_end_clean();
+		}
 		nocache_headers();
 		header( 'Content-Type: ' . $mime );
 		header( 'Content-Disposition: attachment; filename="' . $download_name . '"' );
 		header( 'Content-Length: ' . (string) filesize( $path ) );
 		header( 'X-Content-Type-Options: nosniff' );
+		header( 'Content-Security-Policy: sandbox' );
 
 		readfile( $path );
 		exit;
@@ -110,9 +114,13 @@ class CVG_Alcasa_Admin_Page {
 			wp_die( esc_html__( 'Acceso denegado.', 'cvg-alcasa-core' ), 403 );
 		}
 
-		$tipo = isset( $_GET['tipo'] ) ? sanitize_key( wp_unslash( $_GET['tipo'] ) ) : 'contactos';
+		$tipo   = isset( $_GET['tipo'] ) ? sanitize_key( wp_unslash( $_GET['tipo'] ) ) : 'contactos';
+		$search = isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '';
 		check_admin_referer( 'cvg_alcasa_export_' . $tipo );
 
+		while ( ob_get_level() > 0 ) {
+			ob_end_clean();
+		}
 		nocache_headers();
 		header( 'Content-Type: text/csv; charset=utf-8' );
 		header( 'Content-Disposition: attachment; filename="cvg-alcasa-' . $tipo . '-' . gmdate( 'Ymd' ) . '.csv"' );
@@ -121,41 +129,52 @@ class CVG_Alcasa_Admin_Page {
 		// BOM UTF-8 para apertura directa con tildes en Excel.
 		fwrite( $out, "\xEF\xBB\xBF" );
 
+		$batch_size = 500;
+		$offset     = 0;
+
 		if ( 'postulaciones' === $tipo ) {
 			fputcsv( $out, array( 'ID', 'Fecha', 'Nombre', 'Cedula', 'Correo', 'Telefono', 'Nivel', 'Area', 'Resumen', 'Archivo' ) );
-			foreach ( CVG_Alcasa_DB::list_postulaciones( '', '', 1000 ) as $r ) {
-				fputcsv(
-					$out,
-					array(
-						$r['id'],
-						cvg_alcasa_core_csv_safe( (string) $r['fecha'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['nombre'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['cedula'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['correo'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['telefono'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['nivel'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['area'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['resumen'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['archivo'] ),
-					)
-				);
-			}
+			do {
+				$batch = CVG_Alcasa_DB::list_postulaciones( $search, '', $batch_size, $offset );
+				foreach ( $batch as $r ) {
+					fputcsv(
+						$out,
+						array(
+							$r['id'],
+							cvg_alcasa_core_csv_safe( (string) $r['fecha'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['nombre'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['cedula'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['correo'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['telefono'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['nivel'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['area'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['resumen'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['archivo'] ),
+						)
+					);
+				}
+				$offset += $batch_size;
+			} while ( count( $batch ) === $batch_size );
 		} else {
 			fputcsv( $out, array( 'ID', 'Fecha', 'Nombre', 'Correo', 'Empresa', 'Interes', 'Comentario' ) );
-			foreach ( CVG_Alcasa_DB::list_contactos( '', '', 1000 ) as $r ) {
-				fputcsv(
-					$out,
-					array(
-						$r['id'],
-						cvg_alcasa_core_csv_safe( (string) $r['fecha'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['nombre'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['correo'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['empresa'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['interes'] ),
-						cvg_alcasa_core_csv_safe( (string) $r['comentario'] ),
-					)
-				);
-			}
+			do {
+				$batch = CVG_Alcasa_DB::list_contactos( $search, '', $batch_size, $offset );
+				foreach ( $batch as $r ) {
+					fputcsv(
+						$out,
+						array(
+							$r['id'],
+							cvg_alcasa_core_csv_safe( (string) $r['fecha'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['nombre'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['correo'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['empresa'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['interes'] ),
+							cvg_alcasa_core_csv_safe( (string) $r['comentario'] ),
+						)
+					);
+				}
+				$offset += $batch_size;
+			} while ( count( $batch ) === $batch_size );
 		}
 
 		fclose( $out );
@@ -172,9 +191,12 @@ class CVG_Alcasa_Admin_Page {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'Acceso denegado.', 'cvg-alcasa-core' ), 403 );
 		}
+		if ( 'POST' !== strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) ) {
+			wp_die( esc_html__( 'Método HTTP no permitido. Las eliminaciones requieren POST.', 'cvg-alcasa-core' ), 405 );
+		}
 
-		$tipo = isset( $_GET['tipo'] ) ? sanitize_key( wp_unslash( $_GET['tipo'] ) ) : 'contactos';
-		$id   = isset( $_GET['id'] ) ? absint( $_GET['id'] ) : 0;
+		$tipo = isset( $_POST['tipo'] ) ? sanitize_key( wp_unslash( $_POST['tipo'] ) ) : 'contactos';
+		$id   = isset( $_POST['id'] ) ? absint( $_POST['id'] ) : 0;
 		check_admin_referer( 'cvg_alcasa_del_' . $tipo . '_' . $id );
 
 		if ( 'postulaciones' === $tipo ) {
@@ -274,7 +296,17 @@ class CVG_Alcasa_Admin_Page {
 			<?php elseif ( 'postulaciones' === $tab ) : ?>
 				<?php
 				$rows       = CVG_Alcasa_DB::list_postulaciones( $search );
-				$export_url = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_export_csv&tipo=postulaciones' ), 'cvg_alcasa_export_postulaciones' );
+				$export_url = wp_nonce_url(
+					add_query_arg(
+						array(
+							'action' => 'cvg_alcasa_export_csv',
+							'tipo'   => 'postulaciones',
+							's'      => $search,
+						),
+						admin_url( 'admin-post.php' )
+					),
+					'cvg_alcasa_export_postulaciones'
+				);
 				?>
 				<form method="get" style="margin: 16px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
 					<input type="hidden" name="page" value="<?php echo esc_attr( self::MENU_SLUG ); ?>" />
@@ -301,9 +333,8 @@ class CVG_Alcasa_Admin_Page {
 						<?php else : ?>
 							<?php foreach ( $rows as $r ) : ?>
 								<?php
-								// Nonces únicos por registro para aislar cada descarga de CV y cada borrado.
-								$dl_url  = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_download_cv&id=' . (int) $r['id'] ), 'cvg_alcasa_dl_cv_' . (int) $r['id'] );
-								$del_url = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_delete_item&tipo=postulaciones&id=' . (int) $r['id'] ), 'cvg_alcasa_del_postulaciones_' . (int) $r['id'] );
+								// Nonces únicos por registro para aislar cada descarga de CV y cada borrado por POST.
+								$dl_url = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_download_cv&id=' . (int) $r['id'] ), 'cvg_alcasa_dl_cv_' . (int) $r['id'] );
 								?>
 								<tr>
 									<td><?php echo esc_html( (string) $r['fecha'] ); ?></td>
@@ -313,7 +344,13 @@ class CVG_Alcasa_Admin_Page {
 									<td><?php echo esc_html( wp_trim_words( (string) $r['resumen'], 20 ) ); ?></td>
 									<td>
 										<a href="<?php echo esc_url( $dl_url ); ?>" class="button button-small button-primary">Descargar CV</a>
-										<a href="<?php echo esc_url( $del_url ); ?>" class="button button-small" onclick="return confirm('¿Eliminar esta postulación y su archivo CV?');">Eliminar</a>
+										<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;" onsubmit="return confirm('¿Eliminar esta postulación y su archivo CV?');">
+											<input type="hidden" name="action" value="cvg_alcasa_delete_item" />
+											<input type="hidden" name="tipo" value="postulaciones" />
+											<input type="hidden" name="id" value="<?php echo esc_attr( (string) (int) $r['id'] ); ?>" />
+											<?php wp_nonce_field( 'cvg_alcasa_del_postulaciones_' . (int) $r['id'] ); ?>
+											<button type="submit" class="button button-small">Eliminar</button>
+										</form>
 									</td>
 								</tr>
 							<?php endforeach; ?>
@@ -324,7 +361,17 @@ class CVG_Alcasa_Admin_Page {
 			<?php else : ?>
 				<?php
 				$rows       = CVG_Alcasa_DB::list_contactos( $search );
-				$export_url = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_export_csv&tipo=contactos' ), 'cvg_alcasa_export_contactos' );
+				$export_url = wp_nonce_url(
+					add_query_arg(
+						array(
+							'action' => 'cvg_alcasa_export_csv',
+							'tipo'   => 'contactos',
+							's'      => $search,
+						),
+						admin_url( 'admin-post.php' )
+					),
+					'cvg_alcasa_export_contactos'
+				);
 				?>
 				<form method="get" style="margin: 16px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
 					<input type="hidden" name="page" value="<?php echo esc_attr( self::MENU_SLUG ); ?>" />
@@ -350,10 +397,6 @@ class CVG_Alcasa_Admin_Page {
 							<tr><td colspan="6">No hay contactos comerciales registrados.</td></tr>
 						<?php else : ?>
 							<?php foreach ( $rows as $r ) : ?>
-								<?php
-								// Nonce individual por ID de contacto para autorizar la eliminación.
-								$del_url = wp_nonce_url( admin_url( 'admin-post.php?action=cvg_alcasa_delete_item&tipo=contactos&id=' . (int) $r['id'] ), 'cvg_alcasa_del_contactos_' . (int) $r['id'] );
-								?>
 								<tr>
 									<td><?php echo esc_html( (string) $r['fecha'] ); ?></td>
 									<td><strong><?php echo esc_html( (string) $r['nombre'] ); ?></strong><br /><small><?php echo esc_html( (string) $r['empresa'] ); ?></small></td>
@@ -361,7 +404,13 @@ class CVG_Alcasa_Admin_Page {
 									<td><?php echo esc_html( (string) $r['interes'] ); ?></td>
 									<td><?php echo esc_html( wp_trim_words( (string) $r['comentario'], 24 ) ); ?></td>
 									<td>
-										<a href="<?php echo esc_url( $del_url ); ?>" class="button button-small" onclick="return confirm('¿Eliminar este registro de contacto?');">Eliminar</a>
+										<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline;" onsubmit="return confirm('¿Eliminar este registro de contacto?');">
+											<input type="hidden" name="action" value="cvg_alcasa_delete_item" />
+											<input type="hidden" name="tipo" value="contactos" />
+											<input type="hidden" name="id" value="<?php echo esc_attr( (string) (int) $r['id'] ); ?>" />
+											<?php wp_nonce_field( 'cvg_alcasa_del_contactos_' . (int) $r['id'] ); ?>
+											<button type="submit" class="button button-small">Eliminar</button>
+										</form>
 									</td>
 								</tr>
 							<?php endforeach; ?>

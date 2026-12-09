@@ -80,7 +80,7 @@ get_header();
             </div>
         </section>
 
-        <!-- 2. BARRA DE FILTROS Y BUSCADOR DE LOS 32 PRODUCTOS -->
+        <!-- 2. BARRA DE FILTROS Y BUSCADOR DE LOS 33 PRODUCTOS -->
         <section class="catalogo-completo-section" id="catalogoCompleto">
             <div class="catalogo-toolbar">
                 <div class="product-filter-bar" id="catalogoFilterBar" style="margin: 0;">
@@ -190,7 +190,7 @@ get_header();
             </div>
 
             <?php // Poblada dinámicamente por app.js desde ALCASA_WP.contenidoUrl (REST /alcasa/v1/contenido o respaldo contenido.json). ?>
-            <!-- GRILLA ORDENADA DE LOS 32 PRODUCTOS (Renderizada desde /data/contenido.json) -->
+            <!-- GRILLA ORDENADA DE LOS 33 PRODUCTOS (Renderizada desde /data/contenido.json) -->
             <div class="catalogo-ordered-grid" id="catalogoOrderedGrid"></div>
         </section>
 

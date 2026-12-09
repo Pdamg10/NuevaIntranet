@@ -2,6 +2,23 @@
 
 > ADR-lite. One entry per relevant decision, newest first.
 
+## 2026-12-09 — Política de remediación integral de auditoría (PII, alcance raíz+WP y acceso a Cumpleañeros)
+
+**Context:** La auditoría integral del `2026-12-09` detectó credenciales `admin` expuestas, PII real trackeado en Git (`data/cumpleaneros.json`, 3.355 fotos en `assets/img/cumpleaneros/`, `data/contactos-semilla.csv`), blockers de runtime en Docker Ubuntu `:8080` y Microsoft Azure App Service, y deuda funcional/de seguridad en el portal raíz y WordPress.
+
+**Alternatives considered:**
+- Mantener la raíz congelada y corregir solo `wordpress/` — dejaría expuestas vulnerabilidades críticas (`action=accounts`, XSS, CSRF) mientras la raíz siga operativa.
+- Dejar `cumpleaneros` siempre público o siempre privado — rompería la experiencia de intranet local o expondría el directorio de 3.543 empleados en internet público (Azure).
+
+**Decision:**
+1. Sacar `data/cumpleaneros.json`, `assets/img/cumpleaneros/*.jpg` (conservando siluetas genéricas) y `storage/usuarios_config.json` del índice de Git (`git rm --cached`, conservando copia local en disco) y reemplazar `data/contactos-semilla.csv` con datos sintéticos (RFC 2606 / RFC 5737).
+2. Ejecutar remediación completa (`P0 → P3`) tanto en `wordpress/` como en el portal raíz HTML/PHP.
+3. Mantener `/wp-json/alcasa/v1/cumpleaneros` público por defecto en intranet local Ubuntu `:8080`, controlado por la constante/variable `ALCASA_CUMPLEANEROS_REQUIRE_AUTH` (activada a `true` en el aprovisionamiento de Microsoft Azure).
+
+**Expected result:** Repositorio libre de secretos y PII personal, portal raíz endurecido mientras siga activo y paquete `wordpress/` listo para Ubuntu `:8080` y Azure App Service.
+
+---
+
 ## 2026-11-27 — Arquitectura de migración a WordPress (Tema + Plugin) en `wordpress/` rumbo a Microsoft Azure
 
 **Context:** Se confirmó el destino productivo de CVG Alcasa en **Microsoft Azure** (**Azure App Service Linux + Azure Database for MySQL Flexible Server**) con consolidación en **WordPress**, manteniendo pruebas locales en **Docker / Linux Ubuntu en el puerto `8080`** y sin alterar la versión HTML/PHP operativa actual en la rama `copia`.

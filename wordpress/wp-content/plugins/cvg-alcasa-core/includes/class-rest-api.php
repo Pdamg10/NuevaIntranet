@@ -85,14 +85,16 @@ class CVG_Alcasa_REST_API {
 			)
 		);
 
-		// Público (GET): padrón de cumpleañeros desde `cumpleaneros.json` con filtro opcional `?mes=&dia=`.
+		// GET `/cumpleaneros`: público por defecto en intranet (:8080); exige sesión WP si `ALCASA_CUMPLEANEROS_REQUIRE_AUTH=1` (Azure público).
 		register_rest_route(
 			self::NAMESPACE_V1,
 			'/cumpleaneros',
 			array(
 				'methods'             => WP_REST_Server::READABLE,
 				'callback'            => array( __CLASS__, 'handle_cumpleaneros' ),
-				'permission_callback' => '__return_true',
+				'permission_callback' => static function (): bool {
+					return cvg_alcasa_core_cumpleaneros_require_auth() ? is_user_logged_in() : true;
+				},
 			)
 		);
 
@@ -111,21 +113,28 @@ class CVG_Alcasa_REST_API {
 	}
 
 	/**
-	 * Control de tasa por bucket (`contacto` / `cv`) e IP seudonimizada usando Transients.
-	 *
-	 * Nota: Al llamar `set_transient()` con TTL completo en cada incremento, la ventana de bloqueo
-	 * se comporta de forma deslizante hasta que cesen las solicitudes durante `RATE_LIMIT_TTL`.
+	 * Control de tasa por bucket (`contacto` / `cv`) e IP seudonimizada usando ventana fija en Transients
+	 * (preserva el `reset_at` original para no extender indefinidamente el bloqueo ante reintentos).
 	 *
 	 * @param string $bucket Nombre lógico del endpoint a limitar.
 	 * @return bool `true` si la solicitud está dentro del límite; `false` para responder HTTP 429.
 	 */
 	private static function check_rate_limit( string $bucket ): bool {
 		$key   = 'alcasa_rl_' . $bucket . '_' . cvg_alcasa_core_client_ip_hash();
-		$count = (int) get_transient( $key );
-		if ( $count >= self::RATE_LIMIT_MAX ) {
+		$now   = time();
+		$state = get_transient( $key );
+		if ( ! is_array( $state ) || ! isset( $state['count'], $state['reset_at'] ) || $now >= (int) $state['reset_at'] ) {
+			$state = array(
+				'count'    => 0,
+				'reset_at' => $now + self::RATE_LIMIT_TTL,
+			);
+		}
+		if ( (int) $state['count'] >= self::RATE_LIMIT_MAX ) {
 			return false;
 		}
-		set_transient( $key, $count + 1, self::RATE_LIMIT_TTL );
+		$state['count'] = (int) $state['count'] + 1;
+		$remaining_ttl  = max( 1, (int) $state['reset_at'] - $now );
+		set_transient( $key, $state, $remaining_ttl );
 		return true;
 	}
 
@@ -162,6 +171,18 @@ class CVG_Alcasa_REST_API {
 					'error'   => 'Has enviado demasiadas solicitudes en pocos minutos. Intenta nuevamente más tarde.',
 				),
 				429
+			);
+		}
+
+		// Campo honeypot anti-spam: cualquier valor indica envío automatizado.
+		$honeypot = trim( (string) ( $request->get_param( 'website' ) ?? $request->get_param( 'empresa_web' ) ?? '' ) );
+		if ( '' !== $honeypot ) {
+			return new WP_REST_Response(
+				array(
+					'success' => false,
+					'error'   => 'Solicitud rechazada por validación anti-spam.',
+				),
+				400
 			);
 		}
 
@@ -239,6 +260,18 @@ class CVG_Alcasa_REST_API {
 			);
 		}
 
+		// Campo honeypot anti-spam: cualquier valor indica envío automatizado.
+		$honeypot = trim( (string) ( $request->get_param( 'website' ) ?? $request->get_param( 'empresa_web' ) ?? '' ) );
+		if ( '' !== $honeypot ) {
+			return new WP_REST_Response(
+				array(
+					'success' => false,
+					'error'   => 'Solicitud rechazada por validación anti-spam.',
+				),
+				400
+			);
+		}
+
 		$nombre   = mb_substr( sanitize_text_field( (string) $request->get_param( 'nombre' ) ), 0, 120 );
 		$cedula   = mb_substr( sanitize_text_field( (string) $request->get_param( 'cedula' ) ), 0, 24 );
 		$correo   = sanitize_email( (string) $request->get_param( 'correo' ) );
@@ -310,7 +343,6 @@ class CVG_Alcasa_REST_API {
 			array(
 				'success' => true,
 				'id'      => $id,
-				'archivo' => $saved['archivo'],
 				'mensaje' => "¡Postulación recibida con éxito! Tu Síntesis Curricular ha sido registrada para el área de {$area}.",
 			),
 			200
@@ -322,8 +354,9 @@ class CVG_Alcasa_REST_API {
 	 * Despacha a detalle individual si recibe `?id=` (404 si no existe) o al listado paginado/filtrado.
 	 */
 	public static function handle_noticias( WP_REST_Request $request ): WP_REST_Response {
-		$req_id   = trim( (string) $request->get_param( 'id' ) );
-		$no_cache = ! empty( $request->get_param( 'nocache' ) );
+		$req_id = trim( (string) $request->get_param( 'id' ) );
+		// Restringe bypass de caché únicamente a administradores autenticados (evita DoS hacia `:5001`).
+		$no_cache = ! empty( $request->get_param( 'nocache' ) ) && current_user_can( 'manage_options' );
 
 		if ( '' !== $req_id ) {
 			$detail = CVG_Alcasa_News_Proxy::get_detail( $req_id, $no_cache );
@@ -376,10 +409,8 @@ class CVG_Alcasa_REST_API {
 		if ( ! is_readable( $file ) ) {
 			return new WP_REST_Response(
 				array(
-					'mensaje'      => array(
-						'titulo' => '¡Feliz Cumpleaños te desea CVG Alcasa!',
-						'texto'  => 'Base de cumpleañeros pendiente de carga en el servidor.',
-					),
+					'titulo'       => '¡Feliz Cumpleaños te desea CVG Alcasa!',
+					'mensaje'      => 'Base de cumpleañeros pendiente de carga en el servidor.',
 					'cumpleaneros' => array(),
 				),
 				200

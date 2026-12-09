@@ -42,15 +42,15 @@ class CVG_Alcasa_News_Proxy {
 	}
 
 	/**
-	 * Ejecuta una petición GET con timeout estricto y redirecciones acotadas.
+	 * Ejecuta una petición GET segura (`wp_safe_remote_get`) sin redirecciones abiertas (mitigación SSRF).
 	 * Cualquier error de red o código distinto a HTTP 200 devuelve cadena vacía para activar el fallback.
 	 */
 	private static function http_get( string $url, int $timeout = 6 ): string {
-		$resp = wp_remote_get(
+		$resp = wp_safe_remote_get(
 			$url,
 			array(
 				'timeout'     => $timeout,
-				'redirection' => 3,
+				'redirection' => 0,
 				'user-agent'  => 'CVG-Alcasa-WordPress/' . CVG_ALCASA_CORE_VERSION,
 			)
 		);
@@ -64,15 +64,15 @@ class CVG_Alcasa_News_Proxy {
 	}
 
 	/**
-	 * Convierte rutas relativas provenientes del HTML remoto en URLs absolutas hacia `base_url()`.
-	 * Preserva sin cambios URLs absolutas (`http/https`), recursos locales `/assets/` y data URIs.
+	 * Convierte rutas relativas provenientes del HTML remoto en URLs absolutas seguras hacia `base_url()`.
+	 * Rechaza esquemas peligrosos (`javascript:`, `data:`, `vbscript:`).
 	 */
 	private static function abs_portal_url( string $u ): string {
 		$u = trim( $u );
-		if ( '' === $u ) {
+		if ( '' === $u || preg_match( '/^(javascript|data|vbscript):/i', $u ) ) {
 			return '';
 		}
-		if ( preg_match( '/^https?:\/\//i', $u ) || 0 === strpos( $u, '/assets/' ) || 0 === strpos( $u, 'data:' ) ) {
+		if ( preg_match( '/^https?:\/\//i', $u ) || 0 === strpos( $u, '/assets/' ) ) {
 			return $u;
 		}
 		return ( '/' === $u[0] ) ? ( self::base_url() . $u ) : ( self::base_url() . '/' . $u );
@@ -405,11 +405,11 @@ class CVG_Alcasa_News_Proxy {
 	public static function check_connectivity(): array {
 		$url   = self::base_url() . '/?page=1';
 		$start = microtime( true );
-		$resp  = wp_remote_get(
+		$resp  = wp_safe_remote_get(
 			$url,
 			array(
 				'timeout'     => 5,
-				'redirection' => 2,
+				'redirection' => 0,
 			)
 		);
 		$ms = (int) round( ( microtime( true ) - $start ) * 1000 );

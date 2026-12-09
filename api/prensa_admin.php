@@ -2,36 +2,28 @@
 /**
  * Backend administrativo unificado de autenticación y gestión de noticias (Sala de Prensa).
  *
- * Responsabilidades y separación entre endpoints públicos vs. protegidos:
- * - Endpoints PÚBLICOS (sin verificación de sesión):
- *   - `action=accounts`: lista cuentas de `storage/usuarios_config.json`.
- *   - `action=status`: informa si existe sesión PHP activa (`$_SESSION['alcasa_user']`).
- *   - `action=logout`: limpia y destruye la sesión PHP actual.
- *   - `action=login`: autentica contra `storage/usuarios_config.json` (cuenta exclusiva `admin`
- *     con permisos `contactos` y `cv`, que además tiene acceso total a prensa por rol) y,
- *     en paralelo o como respaldo, intenta autenticar contra `http://alcasa.com.ve:5001/login`
- *     asignando rol `prensa` (sin acceso a `admin_datos.php`).
- * - Endpoints PROTEGIDOS (requieren sesión activa con permiso `'prensa'` o rol `'admin'`):
- *   - `action=list_all`: consolida noticias locales (`data/noticias.json`) + feed remoto (`noticias.php?include_all=1`)
- *     junto con el historial de versiones (`storage/noticias_historial.json`).
- *   - `action=upload_images`: sube imágenes al carrusel en `assets/img/noticias/` (máx. 20, 10 MB c/u).
- *   - `action=history`: devuelve las últimas 25 versiones registradas de una noticia.
- *   - `action=create | update | save_draft`: valida campos, gestiona galería, persiste en `data/noticias.json`,
- *     registra snapshot en historial y sincroniza opcionalmente con `:5001/nueva` si hay sesión remota.
- *   - `action=delete`: restringido además a rol `'admin'` o permiso `'prensa_eliminar'`; elimina de
- *     `data/noticias.json` y agrega el ID a `storage/noticias_ocultas.json` para suprimirlo también del feed `:5001`.
+ * Controles de seguridad vigentes (endurecidos en auditoría 2026-12-09):
+ * - Cero contraseñas hardcodeadas ni endpoint público de volcado de cuentas (`action=accounts` eliminado).
+ * - Credenciales verificadas vía `password_verify()` contra `storage/usuarios_config.json` (no versionado)
+ *   o variables de entorno (`ALCASA_ADMIN_USER` + `ALCASA_ADMIN_PASS_HASH`).
+ * - Sesiones endurecidas (`alcasa_start_session` + `session_regenerate_id(true)` en login),
+ *   limitación de tasa contra fuerza bruta (`alcasa_rate_limit`) y protección CSRF (`alcasa_verify_csrf`)
+ *   en todas las acciones que alteran estado (`POST` obligatorio).
+ * - Validación de imágenes con `finfo` + `getimagesize()`, sanitización HTML de `cuerpo`,
+ *   escrituras JSON atómicas (`alcasa_atomic_write_json`) e invalidación real de caché `v5`.
  */
 declare(strict_types=1);
-session_start();
 
 require_once __DIR__ . '/_lib.php';
+alcasa_start_session();
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: private, no-store');
 
 const REMOTE_PRESS_BASE = 'http://alcasa.com.ve:5001';
 const MAX_IMAGES_PER_NEWS = 20;
 
-$storageDir = __DIR__ . '/../storage';
+$storageDir = STORAGE;
 if (!is_dir($storageDir)) {
     @mkdir($storageDir, 0750, true);
 }
@@ -42,44 +34,58 @@ $ocultasFile = $storageDir . '/noticias_ocultas.json';
 $historialFile = $storageDir . '/noticias_historial.json';
 
 /**
- * Intenta invalidar archivos de caché temporal de noticias tras cambios editoriales.
- * Nota: conserva rutas históricas (`v3`/`v4`); `noticias.php` actualmente cachea con prefijo `v5`.
+ * Invalida los archivos de caché de noticias (`v5` en `storage/cache/` y restos legados en `/tmp`).
  */
 function limpiarCachesNoticias(): void {
-    foreach ([
-        sys_get_temp_dir() . '/cvg_alcasa_noticias_v3.json',
-        sys_get_temp_dir() . '/cvg_alcasa_noticias_v4.json',
-        sys_get_temp_dir() . '/cvg_alcasa_noticias_v4_all.json'
-    ] as $cf) {
-        if (is_file($cf)) {
-            @unlink($cf);
+    $patterns = [
+        alcasa_cache_dir() . '/cvg_alcasa_noticias_v5*.json',
+        sys_get_temp_dir() . '/cvg_alcasa_noticias_v*.json'
+    ];
+    foreach ($patterns as $pat) {
+        $files = glob($pat) ?: [];
+        foreach ($files as $cf) {
+            if (is_file($cf)) {
+                @unlink($cf);
+            }
         }
     }
 }
 
-// Bootstrap inicial de credenciales: si no existe `storage/usuarios_config.json`, crea la cuenta
-// exclusiva `admin` (Administrador General). Protegido de acceso directo por `storage/.htaccess` y `web.config`.
-if (!is_file($usersFile)) {
-    $defaultUsers = [
-        [
-            'usuario'  => 'admin',
-            'password' => 'D10998$a*',
-            'nombre'   => 'Administrador General CVG Alcasa',
-            'nivel'    => 'Administrador General (Contactos y Postulaciones de CV)',
-            'rol'      => 'admin',
-            'permisos' => ['contactos', 'cv']
-        ]
-    ];
-    @file_put_contents($usersFile, json_encode($defaultUsers, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+/**
+ * Devuelve la ruta privada del cookie jar remoto (`storage/cache/`, permisos 0600).
+ */
+function alcasa_cookie_jar_path(): string {
+    $sid = preg_replace('/[^a-zA-Z0-9_-]/', '', session_id());
+    if ($sid === '') {
+        $sid = 'anon';
+    }
+    return alcasa_cache_dir() . '/alcasa_5001_session_' . hash('sha256', $sid) . '.txt';
 }
 
 /**
- * Lee el arreglo de usuarios configurados desde `storage/usuarios_config.json`.
+ * Lee los usuarios configurados desde `storage/usuarios_config.json` y opcionalmente desde entorno.
  */
 function cargarUsuarios(string $file): array {
-    if (!is_file($file)) return [];
-    $data = json_decode((string)file_get_contents($file), true);
-    return is_array($data) ? $data : [];
+    $usuarios = [];
+    if (is_file($file)) {
+        $data = json_decode((string)file_get_contents($file), true);
+        if (is_array($data)) {
+            $usuarios = $data;
+        }
+    }
+    $envUser = trim((string)(getenv('ALCASA_ADMIN_USER') ?: ''));
+    $envHash = trim((string)(getenv('ALCASA_ADMIN_PASS_HASH') ?: ''));
+    if ($envUser !== '' && $envHash !== '') {
+        $usuarios[] = [
+            'usuario'       => $envUser,
+            'password_hash' => $envHash,
+            'nombre'        => 'Administrador General CVG Alcasa',
+            'nivel'         => 'Administrador General (Contactos y Postulaciones de CV)',
+            'rol'           => 'admin',
+            'permisos'      => ['contactos', 'cv']
+        ];
+    }
+    return $usuarios;
 }
 
 /**
@@ -92,29 +98,28 @@ function cargarHistorial(string $file): array {
 }
 
 /**
- * Agrega un snapshot inmutable al historial de una noticia (con retención máxima de 25 versiones recientes).
+ * Agrega un snapshot inmutable al historial de una noticia (máx. 25 versiones recientes).
  */
 function registrarVersionHistorial(string $file, string $id, array $registro, string $usuario, string $notaAccion = 'Guardado'): array {
     $todo = cargarHistorial($file);
     $listaId = isset($todo[$id]) && is_array($todo[$id]) ? $todo[$id] : [];
     $numVer = count($listaId) + 1;
     $snap = [
-        'version'      => $numVer,
-        'fecha'        => date('d/m/Y H:i:s'),
-        'usuario'      => $usuario,
-        'accion'       => $notaAccion,
-        'estado'       => $registro['estado'] ?? 'publicada',
-        'datos'        => $registro
+        'version' => $numVer,
+        'fecha'   => date('d/m/Y H:i:s'),
+        'usuario' => $usuario,
+        'accion'  => $notaAccion,
+        'estado'  => $registro['estado'] ?? 'publicada',
+        'datos'   => $registro
     ];
     array_unshift($listaId, $snap);
     $todo[$id] = array_slice($listaId, 0, 25);
-    @file_put_contents($file, json_encode($todo, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+    alcasa_atomic_write_json($file, $todo);
     return $todo[$id];
 }
 
 /**
- * Normaliza la galería de imágenes (acepta JSON serializado, lista de URLs o lista de `{url, pie}`),
- * garantizando una imagen de portada de respaldo y el tope de `MAX_IMAGES_PER_NEWS`.
+ * Normaliza la galería de imágenes validando esquemas seguros de URL.
  */
 function normalizarGaleriaImagenes($rawImagenes, string $fallbackPortada = '/assets/img/noticias/noticia-761.jpg', string $fallbackPie = ''): array {
     $out = [];
@@ -128,25 +133,33 @@ function normalizarGaleriaImagenes($rawImagenes, string $fallbackPortada = '/ass
         foreach ($rawImagenes as $item) {
             if (count($out) >= MAX_IMAGES_PER_NEWS) break;
             if (is_string($item) && trim($item) !== '') {
-                $out[] = ['url' => trim($item), 'pie' => ''];
+                $safe = alcasa_safe_url($item);
+                if ($safe !== '') {
+                    $out[] = ['url' => $safe, 'pie' => ''];
+                }
             } elseif (is_array($item) && !empty($item['url'])) {
-                $out[] = [
-                    'url' => trim((string)$item['url']),
-                    'pie' => trim((string)($item['pie'] ?? ''))
-                ];
+                $safe = alcasa_safe_url((string)$item['url']);
+                if ($safe !== '') {
+                    $out[] = [
+                        'url' => $safe,
+                        'pie' => clean((string)($item['pie'] ?? ''), 240)
+                    ];
+                }
             }
         }
     }
     if (empty($out) && $fallbackPortada !== '') {
-        $out[] = ['url' => $fallbackPortada, 'pie' => $fallbackPie];
+        $safeFb = alcasa_safe_url($fallbackPortada);
+        if ($safeFb !== '') {
+            $out[] = ['url' => $safeFb, 'pie' => $fallbackPie];
+        }
     }
     return array_slice($out, 0, MAX_IMAGES_PER_NEWS);
 }
 
 /**
- * Procesa y persiste imágenes subidas (carga simple o múltiple) en `assets/img/noticias/`.
- * Valida código de subida, tamaño máximo (10 MB) y lista blanca de extensiones (`jpg/jpeg/png/webp/gif`),
- * renombrando el archivo con un identificador seguro derivado del ID de noticia y entropía temporal.
+ * Procesa y persiste imágenes subidas en `assets/img/noticias/` validando extensión,
+ * tamaño (<= 10 MB), MIME real (`finfo`) y estructura de imagen (`getimagesize()`).
  */
 function guardarArchivosImagenSubidos(string $keyName, string $noticiaId = 'temp'): array {
     $guardadas = [];
@@ -163,21 +176,23 @@ function guardarArchivosImagenSubidos(string $keyName, string $noticiaId = 'temp
     $safeId = preg_replace('/[^a-zA-Z0-9_-]/', '', $noticiaId) ?: 'noti';
 
     for ($i = 0; $i < $count && count($guardadas) < MAX_IMAGES_PER_NEWS; $i++) {
-        $err  = $isMulti ? ($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) : ($files['error'] ?? UPLOAD_ERR_NO_FILE);
+        $err = $isMulti ? ($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) : ($files['error'] ?? UPLOAD_ERR_NO_FILE);
         if ($err !== UPLOAD_ERR_OK) continue;
 
         $size = (int)($isMulti ? $files['size'][$i] : $files['size']);
         $name = (string)($isMulti ? $files['name'][$i] : $files['name']);
         $tmp  = (string)($isMulti ? $files['tmp_name'][$i] : $files['tmp_name']);
 
-        if ($size > 10 * 1024 * 1024) continue;
+        if ($size <= 0 || $size > 10 * 1024 * 1024) continue;
         $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
         if (!in_array($ext, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) continue;
-        $extNorm = ($ext === 'jpeg') ? 'jpg' : $ext;
+        if (!alcasa_validate_image_upload($tmp, $ext)) continue;
 
-        $fileName = 'noticia-' . $safeId . '-' . time() . '-' . ($i + 1) . '-' . substr(md5($name . microtime()), 0, 5) . '.' . $extNorm;
+        $extNorm = ($ext === 'jpeg') ? 'jpg' : $ext;
+        $fileName = 'noticia-' . $safeId . '-' . time() . '-' . ($i + 1) . '-' . bin2hex(random_bytes(3)) . '.' . $extNorm;
         $absDest = $imgDir . '/' . $fileName;
         if (move_uploaded_file($tmp, $absDest)) {
+            @chmod($absDest, 0644);
             $guardadas[] = [
                 'url' => '/assets/img/noticias/' . $fileName,
                 'pie' => '',
@@ -189,44 +204,53 @@ function guardarArchivosImagenSubidos(string $keyName, string $noticiaId = 'temp
 }
 
 /**
- * Intenta autenticar las credenciales contra el Periódico Digital remoto (`:5001/login`),
- * persistiendo la cookie de sesión remota en un archivo temporal vinculado a `session_id()`
- * para reutilizarla al publicar noticias (`publicarRemoto5001`).
+ * Intenta autenticar contra `:5001/login` almacenando la cookie remota en `storage/cache/` (`0600`).
  */
 function intentarLoginRemoto5001(string $user, string $pass): array {
     if (!function_exists('curl_init')) {
         return ['conectado' => false, 'detalle' => 'Extensión cURL no disponible'];
     }
-    $cookieJar = sys_get_temp_dir() . '/alcasa_5001_session_' . session_id() . '.txt';
+    $cookieJar = alcasa_cookie_jar_path();
     $ch = curl_init(REMOTE_PRESS_BASE . '/login');
-    curl_setopt_array($ch, [
+    $opts = [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST           => true,
         CURLOPT_POSTFIELDS     => http_build_query(['username' => $user, 'password' => $pass]),
         CURLOPT_COOKIEJAR      => $cookieJar,
         CURLOPT_COOKIEFILE     => $cookieJar,
         CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 2,
         CURLOPT_TIMEOUT        => 5,
-        CURLOPT_SSL_VERIFYPEER => false
-    ]);
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2
+    ];
+    if (defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
+        $opts[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+        $opts[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+    }
+    curl_setopt_array($ch, $opts);
     $html = (string)curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
+    if (is_file($cookieJar)) {
+        @chmod($cookieJar, 0600);
+    }
 
-    // El servicio remoto responde HTML: se considera autenticado si devuelve 200 sin mensaje de error y con enlace de logout.
     if ($code === 200 && $html !== '' && stripos($html, 'Usuario o contraseña incorrectos') === false && stripos($html, 'logout') !== false) {
         return ['conectado' => true, 'detalle' => 'Autenticado también en servidor remoto :5001'];
+    }
+    if (is_file($cookieJar)) {
+        @unlink($cookieJar);
     }
     return ['conectado' => false, 'detalle' => 'Modo local activo (servidor :5001 requiere credencial propia o solo lectura)'];
 }
 
 /**
- * Replica best-effort una noticia recién publicada hacia el formulario `:5001/nueva`
- * usando la cookie de sesión guardada durante `intentarLoginRemoto5001()`.
+ * Replica best-effort una noticia recién publicada hacia `:5001/nueva`.
  */
 function publicarRemoto5001(array $noticia, ?string $imagenAbsPath): bool {
     if (!function_exists('curl_init')) return false;
-    $cookieJar = sys_get_temp_dir() . '/alcasa_5001_session_' . session_id() . '.txt';
+    $cookieJar = alcasa_cookie_jar_path();
     if (!is_file($cookieJar)) return false;
 
     $textoCuerpo = $noticia['cuerpo'] ?? ($noticia['resumen'] ?? '');
@@ -235,48 +259,46 @@ function publicarRemoto5001(array $noticia, ?string $imagenAbsPath): bool {
         'subtitulo' => $noticia['subtitulo'] ?? ($noticia['categoria'] ?? ''),
         'categoria' => $noticia['categoria'] ?? 'Institucional',
         'resumen'   => $noticia['resumen'] ?? '',
-        'contenido' => '<p>' . nl2br(htmlspecialchars((string)$textoCuerpo, ENT_QUOTES, 'UTF-8')) . '</p>'
+        'contenido' => '<p>' . nl2br(htmlspecialchars(strip_tags((string)$textoCuerpo), ENT_QUOTES, 'UTF-8')) . '</p>'
     ];
     if ($imagenAbsPath && is_file($imagenAbsPath)) {
         $postFields['imagen'] = new CURLFile($imagenAbsPath);
     }
 
     $ch = curl_init(REMOTE_PRESS_BASE . '/nueva');
-    curl_setopt_array($ch, [
+    $opts = [
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST           => true,
         CURLOPT_POSTFIELDS     => $postFields,
         CURLOPT_COOKIEFILE     => $cookieJar,
         CURLOPT_COOKIEJAR      => $cookieJar,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_TIMEOUT        => 6
-    ]);
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT        => 6,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2
+    ];
+    if (defined('CURLPROTO_HTTP') && defined('CURLPROTO_HTTPS')) {
+        $opts[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+    }
+    curl_setopt_array($ch, $opts);
     curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     return ($code >= 200 && $code < 400);
 }
 
-$action = $_GET['action'] ?? $_POST['action'] ?? 'status';
+$action = (string)($_GET['action'] ?? $_POST['action'] ?? 'status');
 
 // =========================================================================
-// BLOQUE PÚBLICO: acciones disponibles sin sesión activa (`accounts`, `status`, `logout`, `login`)
+// BLOQUE PÚBLICO: acciones de sesión (`status`, `logout`, `login`)
 // =========================================================================
-
-if ($action === 'accounts') {
-    $usuarios = cargarUsuarios($usersFile);
-    echo json_encode([
-        'success'  => true,
-        'accounts' => $usuarios
-    ], JSON_UNESCAPED_UNICODE);
-    exit;
-}
 
 if ($action === 'status') {
     if (!empty($_SESSION['alcasa_user'])) {
         echo json_encode([
             'success'       => true,
             'authenticated' => true,
+            'csrf_token'    => alcasa_csrf_token(),
             'user'          => $_SESSION['alcasa_user']
         ], JSON_UNESCAPED_UNICODE);
     } else {
@@ -289,7 +311,26 @@ if ($action === 'status') {
 }
 
 if ($action === 'logout') {
+    must_post();
+    if (!empty($_SESSION['alcasa_user'])) {
+        alcasa_verify_csrf();
+    }
+    $cookieJar = alcasa_cookie_jar_path();
+    if (is_file($cookieJar)) {
+        @unlink($cookieJar);
+    }
     $_SESSION = [];
+    if (ini_get('session.use_cookies')) {
+        $params = session_get_cookie_params();
+        setcookie(session_name(), '', [
+            'expires'  => time() - 42000,
+            'path'     => $params['path'] ?? '/',
+            'domain'   => $params['domain'] ?? '',
+            'secure'   => (bool)($params['secure'] ?? false),
+            'httponly' => true,
+            'samesite' => 'Lax'
+        ]);
+    }
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_destroy();
     }
@@ -298,6 +339,9 @@ if ($action === 'logout') {
 }
 
 if ($action === 'login') {
+    must_post();
+    alcasa_rate_limit('admin_login', 10, 600);
+
     $in = input_data();
     $u = trim((string)($in['usuario'] ?? $in['username'] ?? ''));
     $p = trim((string)($in['password'] ?? ''));
@@ -306,18 +350,33 @@ if ($action === 'login') {
         fail('Ingresa usuario y contraseña.');
     }
 
-    // 1. Validar contra `storage/usuarios_config.json` (comparación en tiempo constante con `hash_equals`).
+    // 1. Validar contra `storage/usuarios_config.json` (preferencia por `password_hash` con `password_verify`).
     $usuarios = cargarUsuarios($usersFile);
     $encontrado = null;
-    foreach ($usuarios as $usr) {
-        if (strcasecmp((string)$usr['usuario'], $u) === 0 && hash_equals((string)$usr['password'], $p)) {
+    $necesitaMigracionHash = false;
+    foreach ($usuarios as $idx => $usr) {
+        if (strcasecmp((string)($usr['usuario'] ?? ''), $u) !== 0) {
+            continue;
+        }
+        $hash = (string)($usr['password_hash'] ?? '');
+        $legacyPlain = (string)($usr['password'] ?? '');
+        if ($hash !== '' && password_verify($p, $hash)) {
             $encontrado = $usr;
             break;
         }
+        if ($hash === '' && $legacyPlain !== '' && hash_equals($legacyPlain, $p)) {
+            $encontrado = $usr;
+            $usuarios[$idx]['password_hash'] = password_hash($p, PASSWORD_DEFAULT);
+            unset($usuarios[$idx]['password']);
+            $necesitaMigracionHash = true;
+            break;
+        }
+    }
+    if ($necesitaMigracionHash && is_file($usersFile)) {
+        alcasa_atomic_write_json($usersFile, $usuarios, 0600);
     }
 
-    // 2. Intentar también login contra `:5001/login` para sincronización remota o acceso de editores externos.
-    // Si la cuenta solo existe en `:5001`, se le asigna rol `prensa` (sin acceso a `admin_datos.php`).
+    // 2. Intentar login contra `:5001/login` para sincronización remota o editores de prensa.
     $remoto = intentarLoginRemoto5001($u, $p);
     if (!$encontrado && $remoto['conectado']) {
         $encontrado = [
@@ -333,28 +392,30 @@ if ($action === 'login') {
         fail('Usuario o contraseña incorrectos.', 401);
     }
 
-    // Construye la sesión compartida que también valida `api/admin_datos.php`.
+    // Previene Session Fixation regenerando el identificador de sesión y renovando el token CSRF.
+    session_regenerate_id(true);
+    $_SESSION['alcasa_csrf'] = bin2hex(random_bytes(32));
     $_SESSION['alcasa_user'] = [
-        'usuario'         => $encontrado['usuario'],
-        'nombre'          => $encontrado['nombre'],
-        'nivel'           => $encontrado['nivel'],
-        'rol'             => $encontrado['rol'],
-        'permisos'        => $encontrado['permisos'],
-        'remoto_5001'     => $remoto['conectado'],
-        'remoto_detalle'  => $remoto['detalle']
+        'usuario'        => $encontrado['usuario'],
+        'nombre'         => $encontrado['nombre'],
+        'nivel'          => $encontrado['nivel'],
+        'rol'            => $encontrado['rol'],
+        'permisos'       => $encontrado['permisos'],
+        'remoto_5001'    => $remoto['conectado'],
+        'remoto_detalle' => $remoto['detalle']
     ];
 
     echo json_encode([
-        'success' => true,
-        'mensaje' => 'Bienvenido, ' . $encontrado['nombre'],
-        'user'    => $_SESSION['alcasa_user']
+        'success'    => true,
+        'mensaje'    => 'Bienvenido, ' . $encontrado['nombre'],
+        'csrf_token' => $_SESSION['alcasa_csrf'],
+        'user'       => $_SESSION['alcasa_user']
     ], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
 // =========================================================================
 // BARRERA DE AUTENTICACIÓN Y AUTORIZACIÓN (endpoints editoriales protegidos)
-// A partir de aquí se requiere sesión activa con permiso `'prensa'` o rol `'admin'`.
 // =========================================================================
 if (empty($_SESSION['alcasa_user'])) {
     fail('Debes iniciar sesión para realizar esta acción.', 401);
@@ -371,24 +432,21 @@ if (is_file($noticiasFile)) {
 }
 
 // =========================================================================
-// ACCIONES EDITORIALES PROTEGIDAS (`list_all`, `upload_images`, `history`, `create|update|save_draft`, `delete`)
+// ACCIONES EDITORIALES PROTEGIDAS
 // =========================================================================
 
 if ($action === 'list_all') {
     $histAll = cargarHistorial($historialFile);
-    // Invoca internamente `noticias.php` con `include_all=1` usando output buffering para reutilizar
-    // toda la lógica de scraping/normalización sin realizar una llamada HTTP loopback.
-    $_GET['include_all'] = '1';
-    ob_start();
-    include __DIR__ . '/noticias.php';
-    $rawJson = (string)ob_get_clean();
-    $feed = json_decode($rawJson, true);
+    if (!defined('ALCASA_NOTICIAS_LIB')) {
+        define('ALCASA_NOTICIAS_LIB', true);
+    }
+    require_once __DIR__ . '/noticias.php';
+    $feedRes = alcasa_obtener_noticias_payload(['include_all' => true]);
+    $feed = json_decode($feedRes['json'] ?? '[]', true);
     if (!is_array($feed)) {
         $feed = $listaLocal;
     }
 
-    // Fusiona primero `data/noticias.json` (asegurando visibilidad de borradores y archivadas locales)
-    // y luego incorpora el resto del feed remoto deduplicando por ID.
     $seen = [];
     $merged = [];
     foreach ($listaLocal as $ln) {
@@ -430,13 +488,15 @@ if ($action === 'list_all') {
 }
 
 if ($action === 'upload_images') {
+    must_post();
+    alcasa_verify_csrf();
     $idTarget = trim((string)($_POST['id'] ?? $_GET['id'] ?? 'galeria'));
     $subidas = guardarArchivosImagenSubidos('imagenes', $idTarget);
     if (empty($subidas)) {
         $subidas = guardarArchivosImagenSubidos('imagen_archivo', $idTarget);
     }
     if (empty($subidas)) {
-        fail('No se recibieron imágenes válidas (formatos permitidos: JPG, PNG, WEBP, máx. 10 MB c/u).');
+        fail('No se recibieron imágenes válidas (formatos permitidos: JPG, PNG, WEBP, GIF reales, máx. 10 MB c/u).');
     }
     $cleanList = array_map(function ($it) {
         return ['url' => $it['url'], 'pie' => $it['pie']];
@@ -461,11 +521,12 @@ if ($action === 'history') {
     exit;
 }
 
-// Creación, actualización o guardado en borrador de una noticia local (`local_edit = true`).
 if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
+    must_post();
     $in = input_data();
+    alcasa_verify_csrf($in);
+
     $idEdit = trim((string)($in['id'] ?? ''));
-    // Lista blanca de estados editoriales; cualquier valor desconocido cae a `publicada`.
     $estado = strtolower(trim((string)($in['estado'] ?? ($action === 'save_draft' ? 'borrador' : 'publicada'))));
     if (!in_array($estado, ['publicada', 'borrador', 'revision', 'archivada'], true)) {
         $estado = 'publicada';
@@ -475,7 +536,7 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
     $categoria = clean($in['categoria'] ?? 'Gestión Industrial', 90);
     $subtitulo = clean($in['subtitulo'] ?? '', 280);
     $resumen = clean($in['resumen'] ?? ($subtitulo ?: ''), 2500);
-    $cuerpo = trim((string)($in['cuerpo'] ?? $resumen));
+    $cuerpo = alcasa_sanitize_html(trim((string)($in['cuerpo'] ?? $resumen)));
     if ($resumen === '' && $cuerpo !== '') {
         $resumen = clean(strip_tags($cuerpo), 420);
     }
@@ -486,10 +547,9 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
     $autor = clean($in['autor'] ?? ($_SESSION['alcasa_user']['nombre'] ?? 'Gerencia de Comunicación Estratégica'), 120);
     $programacion = clean($in['programacion'] ?? '', 60);
     $pieFoto = clean($in['pie_foto'] ?? '', 240);
-    $urlExt = trim((string)($in['url'] ?? ''));
+    $urlExt = alcasa_safe_url((string)($in['url'] ?? ''));
     $fechaInput = trim((string)($in['fecha'] ?? ''));
 
-    // Etiquetas
     $etiquetasRaw = $in['etiquetas'] ?? [];
     if (is_string($etiquetasRaw)) {
         $decodedTags = json_decode($etiquetasRaw, true);
@@ -514,7 +574,6 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
         fail('Debes escribir una bajada/resumen o el cuerpo de la noticia.');
     }
 
-    // Determinar ID: conserva el existente en edición o genera correlativo local > 775 para no colisionar con :5001.
     if ($idEdit !== '') {
         $nuevoId = $idEdit;
     } else {
@@ -526,7 +585,6 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
         $nuevoId = (string)($maxId + 1);
     }
 
-    // Galería de hasta 20 imágenes (JSON enviado desde el editor + archivos nuevos subidos)
     $galeriaExistente = normalizarGaleriaImagenes(
         $in['imagenes_json'] ?? ($in['imagenes'] ?? []),
         trim((string)($in['imagen_actual'] ?? '')),
@@ -548,7 +606,6 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
         ];
     }
 
-    // Filtrar placeholder vacío si se subieron imágenes reales y limitar a 20
     if (count($galeriaExistente) > 1) {
         $galeriaExistente = array_values(array_filter($galeriaExistente, function ($im) {
             return !empty($im['url']);
@@ -602,14 +659,15 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
         array_unshift($listaLocal, $registro);
     }
 
-    @file_put_contents($noticiasFile, json_encode($listaLocal, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+    if (!alcasa_atomic_write_json($noticiasFile, $listaLocal)) {
+        fail('No se pudo persistir el archivo de noticias en el servidor.', 500);
+    }
 
-    // Si se republica una noticia que estaba oculta, quitarla de ocultas
     if ($estado === 'publicada' && is_file($ocultasFile)) {
         $oc = json_decode((string)file_get_contents($ocultasFile), true);
         if (is_array($oc) && in_array($nuevoId, $oc, true)) {
             $oc = array_values(array_diff($oc, [$nuevoId]));
-            @file_put_contents($ocultasFile, json_encode($oc, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+            alcasa_atomic_write_json($ocultasFile, $oc);
         }
     }
 
@@ -624,7 +682,6 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
         $accionHist
     );
 
-    // Sincronización opcional con `:5001/nueva`: solo cuando se publica y la sesión tiene login remoto activo.
     $remotoOk = false;
     if ($estado === 'publicada' && !empty($_SESSION['alcasa_user']['remoto_5001'])) {
         $remotoOk = publicarRemoto5001($registro, $imagenAbsGuardada);
@@ -649,14 +706,14 @@ if ($action === 'create' || $action === 'update' || $action === 'save_draft') {
     exit;
 }
 
-// Eliminación permanente: nivel de autorización adicional (solo rol `admin` o permiso `prensa_eliminar`).
-// Además de quitarla de `data/noticias.json`, registra el ID en `storage/noticias_ocultas.json` para
-// suprimirla también si sigue existiendo en el servidor remoto `:5001`.
 if ($action === 'delete') {
+    must_post();
+    $in = input_data();
+    alcasa_verify_csrf($in);
+
     if (($_SESSION['alcasa_user']['rol'] ?? '') !== 'admin' && !in_array('prensa_eliminar', $permisos, true)) {
         fail('Solo el Super Administrador (Nivel 1) puede eliminar noticias permanentemente. Puedes cambiar su estado a Borrador o Archivada.', 403);
     }
-    $in = input_data();
     $idDel = trim((string)($in['id'] ?? ''));
     if ($idDel === '') {
         fail('ID de noticia no especificado.');
@@ -668,7 +725,9 @@ if ($action === 'delete') {
             $nuevas[] = $item;
         }
     }
-    @file_put_contents($noticiasFile, json_encode($nuevas, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+    if (!alcasa_atomic_write_json($noticiasFile, $nuevas)) {
+        fail('No se pudo actualizar el archivo de noticias en el servidor.', 500);
+    }
 
     $ocultas = [];
     if (is_file($ocultasFile)) {
@@ -677,7 +736,9 @@ if ($action === 'delete') {
     }
     if (!in_array($idDel, $ocultas, true)) {
         $ocultas[] = $idDel;
-        @file_put_contents($ocultasFile, json_encode($ocultas, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        if (!alcasa_atomic_write_json($ocultasFile, $ocultas)) {
+            fail('No se pudo registrar la ocultación en el servidor.', 500);
+        }
     }
 
     limpiarCachesNoticias();

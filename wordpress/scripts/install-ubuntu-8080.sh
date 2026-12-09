@@ -40,7 +40,11 @@ OPEN_FIREWALL=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --url)
-            PUBLIC_URL="${2:-}"
+            if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+                echo "ERROR: --url requiere un valor (ej. --url http://IP:8080)." >&2
+                exit 1
+            fi
+            PUBLIC_URL="$2"
             shift 2
             ;;
         --open-firewall)
@@ -111,7 +115,13 @@ WP_ADMIN_EMAIL=sistemas@alcasa.com.ve
 
 ALCASA_MEDIA_BASE_URL=/alcasa-media
 ALCASA_DATA_BASE_URL=/alcasa-data
+ALCASA_DATA_DIR=/var/www/alcasa-data
+ALCASA_PRIVATE_STORAGE=/var/www/alcasa-private
 ALCASA_NEWS_URL=http://alcasa.com.ve:5001
+ALCASA_MAIL_CONTACTO=
+ALCASA_MAIL_RRHH=
+ALCASA_TRUST_PROXY=0
+ALCASA_CUMPLEANEROS_REQUIRE_AUTH=0
 EOF
     # Restringe lectura/escritura únicamente al usuario propietario para proteger secretos.
     chmod 600 .env

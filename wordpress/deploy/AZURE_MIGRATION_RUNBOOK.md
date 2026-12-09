@@ -12,7 +12,8 @@ Guía operativa completa para el equipo de infraestructura en **Ubuntu + Microso
 | Base de Datos | **Azure Database for MySQL (Flexible Server)** | Almacena WordPress + tablas `wp_alcasa_contactos` y `wp_alcasa_postulaciones` |
 | Media Estática | **Azure Blob Storage** (`alcasa-media`) | Sirve los ~174 MB de imágenes, videos MP4 y catálogos PDF vía `ALCASA_MEDIA_BASE_URL` |
 | CVs Privados | `/home/site/alcasa-private/cv` (fuera de `wwwroot`) | Persistente en App Service y nunca accesible por HTTP directo; descarga solo por `manage_options` |
-| Noticias `:5001` | Proxy `wp_remote_get()` + Transients (120 s) | Si `:5001` no responde desde Azure, sirve respaldo `alcasa-data/noticias.json` sin caída |
+| Datos Compartidos | `/home/site/alcasa-data/` (fuera de `wwwroot`) | Trasladados por `azure-startup.sh`; nunca accesibles directamente por Nginx |
+| Noticias `:5001` | Proxy `wp_safe_remote_get()` + Transients (120 s) | Si `:5001` no responde desde Azure, sirve respaldo `/home/site/alcasa-data/noticias.json` sin caída |
 
 ---
 
@@ -43,16 +44,8 @@ nano wordpress/deploy/azure.env   # Ajustar nombres únicos globales de WebApp, 
 
 ## 4. Primer despliegue y configuración de WordPress en Azure
 
-1. Instala el núcleo base de WordPress en el App Service (o usa la imagen gestionada *WordPress on App Service* apuntando al MySQL Flexible Server aprovisionado) y asegura en `wp-config.php` las constantes leídas desde App Settings:
-   ```php
-   define( 'WP_HOME', getenv( 'WP_HOME' ) ?: 'https://cvg-alcasa-portal.azurewebsites.net' );
-   define( 'WP_SITEURL', getenv( 'WP_SITEURL' ) ?: 'https://cvg-alcasa-portal.azurewebsites.net' );
-   define( 'ALCASA_MEDIA_BASE_URL', getenv( 'ALCASA_MEDIA_BASE_URL' ) ?: '/alcasa-media' );
-   define( 'ALCASA_DATA_BASE_URL', getenv( 'ALCASA_DATA_BASE_URL' ) ?: '/alcasa-data' );
-   define( 'ALCASA_DATA_DIR', getenv( 'ALCASA_DATA_DIR' ) ?: '/home/site/wwwroot/alcasa-data' );
-   define( 'ALCASA_PRIVATE_STORAGE', getenv( 'ALCASA_PRIVATE_STORAGE' ) ?: '/home/site/alcasa-private' );
-   define( 'ALCASA_NEWS_URL', getenv( 'ALCASA_NEWS_URL' ) ?: 'http://alcasa.com.ve:5001' );
-   ```
+1. Instala el núcleo base de WordPress en el App Service (o usa la imagen gestionada *WordPress on App Service* apuntando al MySQL Flexible Server aprovisionado) e incluye en `wp-config.php` el bloque oficial de `wordpress/deploy/wp-config-azure-snippet.php` (SSL MySQL obligatorio `MYSQLI_CLIENT_SSL`, detección HTTPS detrás de proxy `HTTP_X_FORWARDED_PROTO`, `ALCASA_TRUST_PROXY`, `ALCASA_CUMPLEANEROS_REQUIRE_AUTH` y rutas fuera de `wwwroot`).
+   - `azure-provision.sh` ya configura automáticamente el startup script `/home/site/wwwroot/azure-startup.sh` que instala `uploads.ini` en `/home/site/ini/`, mueve `alcasa-data/` a `/home/site/alcasa-data/` y configura las reglas `try_files` de Nginx para permalinks y REST API.
 2. Sube el tema, el plugin, los datos públicos y toda la media a Blob Storage en **1 solo comando**:
    ```bash
    ./wordpress/scripts/deploy-azure.sh --sync-media
@@ -92,5 +85,6 @@ Ejecuta nuevamente `./wordpress/scripts/deploy-azure.sh --swap` para devolver el
 
 ## 6. Datos personales (Cumpleañeros y CVs)
 
-- `data/cumpleaneros.json` (3.543 trabajadores) **no se versiona en GitHub** ni se incluye en el ZIP automático. Para habilitar **Nuestros Cumpleañeros** en Azure, súbelo de forma segura por SFTP/SSH al directorio `/home/site/wwwroot/alcasa-data/cumpleaneros.json` y sus retratos al contenedor Blob `alcasa-media/img/cumpleaneros/`.
+- `data/cumpleaneros.json` (3.543 trabajadores) **no se versiona en GitHub** ni se incluye en el ZIP automático. Para habilitar **Nuestros Cumpleañeros** en Azure, súbelo de forma segura por SFTP/SSH al directorio privado `/home/site/alcasa-data/cumpleaneros.json` (fuera de `wwwroot`). Por defecto `azure-provision.sh` activa `ALCASA_CUMPLEANEROS_REQUIRE_AUTH=1` (exige sesión WP) y `deploy-azure.sh --sync-media` **excluye retratos individuales** de empleados del Blob público (solo sube siluetas genéricas salvo que pases explícitamente `--include-cumpleaneros-photos`).
+- Para endurecimiento de red futuro en producción, reemplaza `--public-access 0.0.0.0` de MySQL Flexible Server por un **Private Endpoint / VNet Integration** o lista explícita de IPs salientes del App Service.
 - Si en el futuro escalas App Service a **múltiples instancias**, monta un **Azure File Share** en `/home/site/alcasa-private` o migra `CVG_Alcasa_CV_Storage` a un contenedor privado de Azure Blob Storage con SAS temporal.

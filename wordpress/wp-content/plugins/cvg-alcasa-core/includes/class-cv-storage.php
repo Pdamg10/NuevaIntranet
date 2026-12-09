@@ -23,17 +23,15 @@ class CVG_Alcasa_CV_Storage {
 	const MAX_BYTES = 10485760; // 10 MB
 
 	/**
-	 * Mapa de extensiones permitidas y sus tipos MIME aceptados al inspeccionar el binario.
-	 * Nota: DOC/DOCX incluyen `application/octet-stream` y `application/zip` porque algunas
-	 * versiones de libmagic/finfo reportan esos MIME para documentos Office válidos.
+	 * Mapa estricto de extensiones permitidas y tipos MIME reales (sin `application/octet-stream`).
+	 * Se complementa con verificación de firmas mágicas binarias en `store_upload()`.
 	 */
 	const ALLOWED_MIMES = array(
 		'pdf'  => array( 'application/pdf' ),
-		'doc'  => array( 'application/msword', 'application/octet-stream', 'application/vnd.ms-office' ),
+		'doc'  => array( 'application/msword', 'application/CDFV2', 'application/vnd.ms-office' ),
 		'docx' => array(
 			'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 			'application/zip',
-			'application/octet-stream',
 		),
 	);
 
@@ -143,16 +141,38 @@ class CVG_Alcasa_CV_Storage {
 			return new WP_Error( 'cv_invalid', 'Archivo de carga inválido.', array( 'status' => 400 ) );
 		}
 
-		// Prioriza detección de MIME del lado servidor (`fileinfo`) sobre la cabecera Content-Type del navegador.
-		$mime = '';
-		if ( class_exists( 'finfo' ) ) {
-			$finfo = new finfo( FILEINFO_MIME_TYPE );
-			$mime  = (string) $finfo->file( $tmp );
-		} elseif ( ! empty( $file['type'] ) ) {
-			$mime = (string) $file['type'];
+		// Verificación de firma mágica binaria (evita binarios arbitrarios o políglotas renombrados).
+		$head = @file_get_contents( $tmp, false, null, 0, 8 );
+		if ( ! is_string( $head ) || strlen( $head ) < 4 ) {
+			return new WP_Error( 'cv_corrupt', 'El archivo está vacío o dañado.', array( 'status' => 400 ) );
+		}
+		if ( 'pdf' === $ext && 0 !== strncmp( $head, '%PDF-', 5 ) ) {
+			return new WP_Error( 'cv_magic', 'El archivo no corresponde a un documento PDF válido.', array( 'status' => 400 ) );
+		}
+		if ( 'doc' === $ext && 0 !== strncmp( $head, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1", 8 ) ) {
+			return new WP_Error( 'cv_magic', 'El archivo no corresponde a un documento DOC (OLE2) válido.', array( 'status' => 400 ) );
+		}
+		if ( 'docx' === $ext ) {
+			if ( 0 !== strncmp( $head, "PK\x03\x04", 4 ) ) {
+				return new WP_Error( 'cv_magic', 'El archivo no corresponde a un documento DOCX válido.', array( 'status' => 400 ) );
+			}
+			if ( class_exists( 'ZipArchive' ) ) {
+				$zip = new ZipArchive();
+				if ( true !== $zip->open( $tmp ) || false === $zip->locateName( '[Content_Types].xml' ) ) {
+					$zip->close();
+					return new WP_Error( 'cv_magic', 'El archivo DOCX no posee una estructura Office válida.', array( 'status' => 400 ) );
+				}
+				$zip->close();
+			}
 		}
 
-		if ( '' !== $mime && ! in_array( $mime, self::ALLOWED_MIMES[ $ext ], true ) ) {
+		// Validación MIME fail-closed del lado servidor (`fileinfo`); nunca confiar en `$file['type']` del cliente.
+		if ( ! class_exists( 'finfo' ) ) {
+			return new WP_Error( 'cv_finfo', 'El servidor no dispone de la extensión fileinfo para validar documentos.', array( 'status' => 500 ) );
+		}
+		$finfo = new finfo( FILEINFO_MIME_TYPE );
+		$mime  = (string) $finfo->file( $tmp );
+		if ( '' === $mime || ! in_array( $mime, self::ALLOWED_MIMES[ $ext ], true ) ) {
 			return new WP_Error( 'cv_mime', 'El contenido del archivo no corresponde a un documento PDF, DOC o DOCX válido.', array( 'status' => 400 ) );
 		}
 
@@ -160,11 +180,11 @@ class CVG_Alcasa_CV_Storage {
 			return new WP_Error( 'cv_storage', 'No se pudo inicializar el almacenamiento privado de archivos.', array( 'status' => 500 ) );
 		}
 
-		// Entropía aleatoria de 4 bytes (8 caracteres hexadecimales) para el formato exigido por `resolve_safe_path()`.
+		// Entropía aleatoria de 4 bytes (8 caracteres hexadecimales) exigidos por `resolve_safe_path()`.
 		try {
 			$rand = bin2hex( random_bytes( 4 ) );
 		} catch ( Exception $e ) {
-			$rand = substr( wp_generate_password( 8, false, false ), 0, 8 );
+			$rand = substr( md5( wp_generate_password( 32, true, true ) . microtime( true ) ), 0, 8 );
 		}
 
 		$safe_name = gmdate( 'Ymd-His' ) . '-' . strtolower( $rand ) . '.' . $ext;

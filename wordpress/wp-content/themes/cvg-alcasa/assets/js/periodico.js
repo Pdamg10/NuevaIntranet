@@ -50,10 +50,38 @@
     function resolveMedia(u) {
         if (!u) return '';
         var s = String(u).trim();
-        if (/^https?:\/\//i.test(s) || s.indexOf('data:') === 0) return s;
+        if (/^(javascript|data|vbscript):/i.test(s)) return '';
+        if (/^https?:\/\//i.test(s)) return s;
         if (s.indexOf('/assets/') === 0) return MEDIA_BASE + s.slice('/assets'.length);
         if (s.indexOf(MEDIA_BASE + '/') === 0) return s;
         return s.charAt(0) === '/' ? (PORTAL + s) : (PORTAL + '/' + s);
+    }
+
+    /**
+     * Defensa en profundidad cliente contra XSS en cuerpo HTML de noticias (incluido fallback local).
+     */
+    function sanitizarHtmlEditorial(rawHtml) {
+        var str = String(rawHtml || '').trim();
+        if (!str) return '';
+        if (!/<[a-z][\s\S]*>/i.test(str)) {
+            return '<p>' + esc(str).replace(/\r?\n/g, '<br>') + '</p>';
+        }
+        var tpl = document.createElement('template');
+        tpl.innerHTML = str;
+        var blocked = tpl.content.querySelectorAll('script,style,iframe,object,embed,form,input,button,svg,math');
+        Array.prototype.forEach.call(blocked, function (el) { el.remove(); });
+        Array.prototype.forEach.call(tpl.content.querySelectorAll('*'), function (el) {
+            Array.prototype.slice.call(el.attributes).forEach(function (attr) {
+                var name = attr.name.toLowerCase();
+                var val = String(attr.value || '').trim();
+                if (name.indexOf('on') === 0 || name === 'style') {
+                    el.removeAttribute(attr.name);
+                } else if ((name === 'href' || name === 'src') && !/^(https?:\/\/|\/(?!\/))/i.test(val)) {
+                    el.removeAttribute(attr.name);
+                }
+            });
+        });
+        return tpl.innerHTML;
     }
 
     // Imprime la fecha editorial del día en el cabezal del periódico al iniciar el script
@@ -309,7 +337,7 @@
                               '</div>' +
                           '</div>'
                         : '') +
-                    '<div class="pd-texto">' + (d.cuerpo || ('<p>' + esc(d.resumen || '') + '</p>')) + '</div>' +
+                    '<div class="pd-texto">' + sanitizarHtmlEditorial(d.cuerpo || d.resumen || '') + '</div>' +
                 '</div>' +
                 '<div class="pd-acciones-detalle">' +
                     '<button type="button" class="btn-volver" id="btnVolverDetalle"><i class="fas fa-arrow-left"></i> Volver</button>' +

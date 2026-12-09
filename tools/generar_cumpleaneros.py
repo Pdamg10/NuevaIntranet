@@ -21,7 +21,7 @@ Decisiones clave:
   `FICHA;NOMBRES;APELLIDOS;AÑO NAC;MES NAC;DIA NAC;DPTO.;GCIA`) incluye año de nacimiento, pero este
   se descarta deliberadamente y NO se exporta al JSON (solo se publican día y mes).
 """
-import argparse, json, os, sys
+import argparse, datetime, json, os, sys
 from PIL import Image
 
 TITULO = "¡Feliz Cumpleaños te desea CVG Alcasa!"
@@ -38,7 +38,8 @@ def leer_csv(ruta):
     Omite cabeceras multilínea y registros sin ficha numérica; contabiliza aparte las filas con
     mes o día fuera de rango (1..12 y 1..31) para reporte al final del pipeline.
     """
-    texto = open(ruta, "rb").read().decode("cp1252")
+    with open(ruta, "rb") as fh_csv:
+        texto = fh_csv.read().decode("cp1252")
     filas, omitidas = [], 0
     for linea in texto.splitlines():
         p = linea.split(";")
@@ -46,8 +47,8 @@ def leer_csv(ruta):
             continue  # cabecera (ocupa varias líneas) o línea vacía
         try:
             mes, dia = int(p[4]), int(p[5])
-            if not (1 <= mes <= 12 and 1 <= dia <= 31):
-                raise ValueError
+            # Valida calendario real usando año bisiesto (2024) para aceptar 29/02 y rechazar 31/02.
+            datetime.date(2024, mes, dia)
         except ValueError:
             omitidas += 1
             continue
@@ -92,7 +93,8 @@ def main():
     titulo, mensaje = TITULO, MENSAJE
     # Conserva personalizaciones previas de título/mensaje si ya existía un JSON generado.
     if os.path.exists(a.json):
-        previo = json.load(open(a.json, encoding="utf-8"))
+        with open(a.json, encoding="utf-8") as fh_prev:
+            previo = json.load(fh_prev)
         titulo, mensaje = previo.get("titulo", titulo), previo.get("mensaje", mensaje)
 
     os.makedirs(a.salida_fotos, exist_ok=True)

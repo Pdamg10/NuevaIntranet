@@ -38,7 +38,11 @@ BRANCH="copia"
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --branch)
-            BRANCH="${2:-copia}"
+            if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+                echo "ERROR: --branch requiere un nombre de rama." >&2
+                exit 1
+            fi
+            BRANCH="$2"
             shift 2
             ;;
         -h|--help)
@@ -75,6 +79,7 @@ git pull --ff-only origin "${BRANCH}"
 echo "2/4 Asegurando contenedores activos en puerto 8080..."
 cd "${WP_DIR}"
 "${COMPOSE_CMD[@]}" up -d db wordpress
+"${COMPOSE_CMD[@]}" exec -T -u root wordpress sh -c 'mkdir -p /var/www/alcasa-private/cv && chown -R www-data:www-data /var/www/alcasa-private && chmod 750 /var/www/alcasa-private /var/www/alcasa-private/cv'
 
 wp_cli() {
     "${COMPOSE_CMD[@]}" --profile tools run --rm wpcli "$@"

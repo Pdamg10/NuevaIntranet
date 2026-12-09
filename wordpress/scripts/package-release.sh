@@ -80,11 +80,17 @@ make_zip "${STAGE_DIR}/plugin" "${DIST_DIR}/cvg-alcasa-core-plugin.zip"
 # --- Etapa 3/3: Bundle unificado para Azure App Service (`/home/site/wwwroot`) ---
 echo "3/3 Empaquetando bundle completo para Azure App Service..."
 BUNDLE="${STAGE_DIR}/bundle"
-mkdir -p "${BUNDLE}/wp-content/themes" "${BUNDLE}/wp-content/plugins" "${BUNDLE}/alcasa-data"
+mkdir -p "${BUNDLE}/wp-content/themes" "${BUNDLE}/wp-content/plugins" "${BUNDLE}/alcasa-data" "${BUNDLE}/alcasa-config"
 cp -R "${WP_DIR}/wp-content/themes/cvg-alcasa" "${BUNDLE}/wp-content/themes/cvg-alcasa"
 cp -R "${WP_DIR}/wp-content/plugins/cvg-alcasa-core" "${BUNDLE}/wp-content/plugins/cvg-alcasa-core"
 
-# Copiar solo archivos de datos públicos/semilla (NUNCA datos personales como cumpleaneros.json ni storage/)
+# Incluye límites PHP (`uploads.ini`) y startup script de Nginx para Azure App Service Linux.
+cp "${WP_DIR}/config/uploads.ini" "${BUNDLE}/alcasa-config/uploads.ini"
+cp "${WP_DIR}/deploy/azure-startup.sh" "${BUNDLE}/azure-startup.sh"
+chmod +x "${BUNDLE}/azure-startup.sh"
+
+# Copiar solo archivos de datos públicos/semillas sintéticas (NUNCA PII como cumpleaneros.json ni storage/).
+# Al iniciar App Service, `azure-startup.sh` traslada `alcasa-data/` a `/home/site/alcasa-data/` (fuera de wwwroot).
 for f in contenido.json noticias.json contactos-semilla.csv postulaciones-semilla.csv; do
     if [ -f "${REPO_DIR}/data/${f}" ]; then
         cp "${REPO_DIR}/data/${f}" "${BUNDLE}/alcasa-data/${f}"

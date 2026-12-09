@@ -333,16 +333,30 @@
         $('cumple-btn-pdf').addEventListener('click', descargarPDF);
 
         fetch(DATA_URL, { cache: 'no-cache' })
-            .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(function (r) {
+                if (r.status === 401 || r.status === 403) {
+                    throw new Error('AUTH_REQUIRED');
+                }
+                if (!r.ok) throw new Error(r.status);
+                return r.json();
+            })
             .then(function (d) {
-                if (d.titulo) $('cumple-titulo').textContent = d.titulo;
-                if (d.mensaje) $('cumple-texto').textContent = '"' + d.mensaje + '"';
+                var titulo = d.titulo || (d.mensaje && typeof d.mensaje === 'object' ? d.mensaje.titulo : '');
+                var texto = typeof d.mensaje === 'string'
+                    ? d.mensaje
+                    : (d.mensaje && typeof d.mensaje === 'object' ? d.mensaje.texto : '');
+                if (titulo) $('cumple-titulo').textContent = titulo;
+                if (texto) $('cumple-texto').textContent = '"' + texto + '"';
                 lista = Array.isArray(d.cumpleaneros) ? d.cumpleaneros : [];
                 buscar();
             })
-            .catch(function () {
-                $('cumple-grid').appendChild(el('p', 'cumple-vacio',
-                    'No se pudo cargar ' + DATA_URL + '. Abre el sitio con un servidor local (python -m http.server 8000).'));
+            .catch(function (err) {
+                var msg = (err && err.message === 'AUTH_REQUIRED')
+                    ? 'Inicia sesión en el portal corporativo para consultar el directorio de Nuestros Cumpleañeros.'
+                    : (WP.isWordPress
+                        ? 'No se pudo cargar el padrón de cumpleañeros desde el servidor. Verifica que cumpleaneros.json esté disponible en ALCASA_DATA_DIR.'
+                        : 'No se pudo cargar ' + DATA_URL + '. Abre el sitio con un servidor local (php -S localhost:8080).');
+                $('cumple-grid').appendChild(el('p', 'cumple-vacio', msg));
             });
     }
 

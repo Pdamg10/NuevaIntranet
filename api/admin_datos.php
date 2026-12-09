@@ -6,14 +6,14 @@
  * - Todo el archivo es privado: exige sesión PHP activa `$_SESSION['alcasa_user']`, iniciada
  *   previamente en `api/prensa_admin.php?action=login` contra `storage/usuarios_config.json`.
  * - Modo `tipo=descargar_cv`: permite descarga controlada desde `storage/cv/` a usuarios con rol `admin`
- *   o permiso explícito `cv`, aplicando `basename()` para neutralizar ataques de Path Traversal (`../`).
- * - Modo consulta JSON (por defecto `tipo=resumen`): restringido exclusivamente al rol `admin`
- *   (Administrador General); ningún editor remoto de `:5001` (rol `prensa`) puede leer datos personales.
+ *   o permiso explícito `cv`, validando el nombre con expresión regular estricta y sirviendo como
+ *   `attachment` con `X-Content-Type-Options: nosniff` y `Content-Security-Policy: sandbox`.
+ * - Modo consulta JSON (por defecto `tipo=resumen`): restringido exclusivamente al rol `admin`.
  */
 declare(strict_types=1);
-session_start();
 
 require_once __DIR__ . '/_lib.php';
+alcasa_start_session();
 
 // Barrera de autenticación: rechaza cualquier petición sin sesión iniciada.
 if (empty($_SESSION['alcasa_user'])) {
@@ -27,10 +27,6 @@ $tipo = $_GET['tipo'] ?? 'resumen';
 
 /**
  * Parsea un archivo CSV en un arreglo asociativo normalizado (claves en minúscula).
- *
- * - Limpia el BOM UTF-8 (`\xEF\xBB\xBF`) que suelen incluir exportaciones de Excel.
- * - Descarta líneas vacías o malformadas (menos de 2 columnas).
- * - Invierte el orden (`array_reverse`) para entregar los registros más recientes primero.
  */
 function leerCsvComoArray(string $path): array {
     if (!is_file($path)) return [];
@@ -60,7 +56,7 @@ function leerCsvComoArray(string $path): array {
 }
 
 /* La tabla en vivo se guarda en storage/. Mientras no exista (o para entornos
- * de prueba) se sirve la semilla versionada en data/ (copiada del servidor vivo / rama main). */
+ * de prueba) se sirve la semilla sintética en data/. */
 function leerCsvDeFuente(string $archivo, string $semilla): array {
     if (is_file(STORAGE . '/' . $archivo)) {
         return leerCsvComoArray(STORAGE . '/' . $archivo);
@@ -70,26 +66,35 @@ function leerCsvDeFuente(string $archivo, string $semilla): array {
 
 // =========================================================================
 // MODO DESCARGA SEGURA DE CV (?tipo=descargar_cv&archivo=...)
-// Proxy de lectura sobre `storage/cv/`, que está bloqueado al acceso HTTP directo.
 // =========================================================================
 if ($tipo === 'descargar_cv') {
     if (!$esAdmin && !in_array('cv', $permisos, true)) {
         header('Content-Type: application/json; charset=utf-8');
         fail('No tienes permisos para descargar currículums.', 403);
     }
-    // `basename()` elimina cualquier segmento de directorio (`../`, `/`, `\`) para prevenir path traversal.
     $archivo = basename((string)($_GET['archivo'] ?? ''));
+    // Validación estricta del formato generado por api/cv.php (previene path traversal y nombres arbitrarios).
+    if (!preg_match('/^[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\.(pdf|docx?)$/i', $archivo)) {
+        http_response_code(400);
+        echo 'Nombre de archivo CV inválido.';
+        exit;
+    }
     $fullPath = STORAGE . '/cv/' . $archivo;
-    if ($archivo === '' || !is_file($fullPath)) {
+    if (!is_file($fullPath)) {
         http_response_code(404);
         echo 'Archivo CV no encontrado.';
         exit;
     }
-    // PDFs se sirven con visualización inline; DOC/DOCX como flujo binario descargable.
     $ext = strtolower(pathinfo($archivo, PATHINFO_EXTENSION));
     $mime = $ext === 'pdf' ? 'application/pdf' : 'application/octet-stream';
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
+    header('X-Content-Type-Options: nosniff');
+    header('Content-Security-Policy: sandbox');
+    header('Cache-Control: private, no-store');
     header('Content-Type: ' . $mime);
-    header('Content-Disposition: inline; filename="' . $archivo . '"');
+    header('Content-Disposition: attachment; filename="' . $archivo . '"');
     header('Content-Length: ' . filesize($fullPath));
     readfile($fullPath);
     exit;
@@ -99,6 +104,7 @@ if ($tipo === 'descargar_cv') {
 // MODO CONSULTA DE TABLAS ADMINISTRATIVAS (solo rol `admin`)
 // =========================================================================
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: private, no-store');
 
 $puedeContactos = $esAdmin;
 $puedeCV = $esAdmin;
@@ -113,6 +119,7 @@ $postulaciones = $puedeCV ? leerCsvDeFuente('postulaciones.csv', 'postulaciones-
 
 echo json_encode([
     'success'        => true,
+    'csrf_token'     => alcasa_csrf_token(),
     'user'           => $_SESSION['alcasa_user'],
     'permisos_vista' => [
         'contactos' => $puedeContactos,

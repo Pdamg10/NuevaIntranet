@@ -94,13 +94,23 @@
         return Array.prototype.slice.call((r || document).querySelectorAll(s));
     }
     /**
-     * Escapa texto arbitrario usando el motor DOM del navegador (`textContent` → `innerHTML`)
-     * para mitigar inyección XSS al construir plantillas HTML con datos externos.
+     * Escapa caracteres críticos HTML (`&`, `<`, `>`, `"`, `'`) para prevenir XSS
+     * tanto en contenido textual como dentro de atributos entrecomillados.
      */
     function esc(s) {
-        var d = document.createElement('div');
-        d.textContent = s == null ? '' : String(s);
-        return d.innerHTML;
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+
+    /**
+     * Valida esquemas de URL seguros (permite solo `http:`, `https:`, `/` o `#`, bloqueando `javascript:`/`data:`).
+     */
+    function safeUrl(u, fallback) {
+        var s = String(u == null ? '' : u).trim();
+        if (!s) return fallback || '#';
+        if (/^(https?:\/\/|\/(?!\/)|#)/i.test(s)) return s;
+        return fallback || '#';
     }
     /**
      * Decodifica secuencias literales `\uXXXX` que puedan llegar doblemente escapadas
@@ -282,7 +292,7 @@
 
         if (!document.querySelector('script[src*="translate_a/element.js"]')) {
             var s = document.createElement('script');
-            s.src = '//translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
+            s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit';
             s.async = true;
             document.head.appendChild(s);
         }
@@ -434,7 +444,7 @@
        ====================================================================== */
     function isStandaloneBackofficePage() {
         var p = (window.location.pathname || '').toLowerCase();
-        return p.indexOf('redaccion') !== -1 || p.indexOf('contactos') !== -1;
+        return p.indexOf('contactos') !== -1;
     }
 
     /**
@@ -816,7 +826,7 @@
                         '<div class="footer-col">' +
                             '<h4>Productos</h4>' +
                             '<ul>' +
-                                '<li><a href="/productos.html"><i class="fas fa-chevron-right"></i> Catálogo Completo (32)</a></li>' +
+                                '<li><a href="/productos.html"><i class="fas fa-chevron-right"></i> Catálogo Completo (33)</a></li>' +
                                 '<li><a href="/productos.html?linea=Fundición"><i class="fas fa-chevron-right"></i> Cilindros / Fundición</a></li>' +
                                 '<li><a href="/productos.html?linea=Extrusión"><i class="fas fa-chevron-right"></i> Perfilería / Extrusión</a></li>' +
                                 '<li><a href="/productos.html?linea=Laminación"><i class="fas fa-chevron-right"></i> Laminados / Laminación</a></li>' +
@@ -1514,24 +1524,22 @@
         var currentFilteredFotos = fotosList.slice();
         var activeLightboxList = coladaList;
 
-        // Mostrar siempre toda la galería completa salvo que exista barra de filtros activa
-        if (filterBtns.length) {
-            try {
-                var params = new URLSearchParams(window.location.search);
-                var catParam = params.get('cat');
-                var tipoParam = params.get('tipo');
-                if (tipoParam === 'videos' || tipoParam === 'fotos') {
-                    activeFilter = tipoParam;
-                } else if (catParam) {
-                    activeFilter = catParam;
-                }
-                if (activeFilter !== 'all') {
-                    filterBtns.forEach(function (b) {
-                        b.classList.toggle('active', b.getAttribute('data-filter') === activeFilter);
-                    });
-                }
-            } catch (e) {}
-        }
+        // Aplica filtros iniciales desde query string (?tipo=videos|fotos o ?cat=...) independientemente de la barra de botones
+        try {
+            var params = new URLSearchParams(window.location.search);
+            var catParam = params.get('cat');
+            var tipoParam = params.get('tipo');
+            if (tipoParam === 'videos' || tipoParam === 'fotos') {
+                activeFilter = tipoParam;
+            } else if (catParam) {
+                activeFilter = catParam;
+            }
+            if (activeFilter !== 'all' && filterBtns.length) {
+                filterBtns.forEach(function (b) {
+                    b.classList.toggle('active', b.getAttribute('data-filter') === activeFilter);
+                });
+            }
+        } catch (e) {}
 
         // Lightbox de fotografías en alta resolución (unificado para Colada Continua y Galería General)
         // Se teletransporta a `document.body` para quedar siempre sobre cualquier sección/header.
@@ -2196,7 +2204,7 @@
                     '<button type="button" class="btn-prensa-quickview-sm" data-noticia-idx="' + idx + '" title="Ampliar comunicado y galería">' +
                         '<i class="fas fa-eye"></i> Vista rápida' +
                     '</button>' +
-                    '<a href="' + esc(n.url) + '" target="_blank" rel="noopener noreferrer" class="btn-prensa-card">' +
+                    '<a href="' + esc(safeUrl(n.url, '#')) + '" target="_blank" rel="noopener noreferrer" class="btn-prensa-card">' +
                         'Leer nota <i class="fas fa-arrow-right"></i>' +
                     '</a>' +
                 '</div>' +
@@ -2480,7 +2488,7 @@
             if (dtEl) dtEl.innerHTML = '<i class="fas fa-calendar-day"></i> ' + esc(n.fecha_solo) + ' &nbsp;|&nbsp; <i class="fas fa-clock"></i> ' + esc(n.hora_solo) + (n.autor ? ' &nbsp;|&nbsp; <i class="fas fa-user-pen"></i> ' + esc(n.autor) : '');
             if (titleEl) titleEl.textContent = n.titulo;
             if (textEl) textEl.textContent = n.cuerpo || n.resumen;
-            if (linkEl) linkEl.href = n.url;
+            if (linkEl) linkEl.href = safeUrl(n.url, '#');
 
             renderDetailSlide();
 
@@ -2600,31 +2608,6 @@
                     var idx = parseInt((card && card.getAttribute('data-noticia-idx')) || this.getAttribute('data-noticia-idx') || '0', 10);
                     var currSlide = card ? parseInt(card.getAttribute('data-curr-slide') || '0', 10) : 0;
                     abrirDetalleNoticia(idx, currSlide);
-                });
-            });
-
-            $$('.btn-prensa-del-sm', gridEl).forEach(function (btn) {
-                if (btn.dataset.boundDel === '1') return;
-                btn.dataset.boundDel = '1';
-                btn.addEventListener('click', function (e) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    var idx = parseInt(this.getAttribute('data-noticia-idx') || '0', 10);
-                    var n = todas[idx];
-                    if (!n || !confirm('¿Eliminar la noticia "' + n.titulo + '" de la Sala de Prensa?')) return;
-                    var fd = new FormData();
-                    fd.append('action', 'delete');
-                    fd.append('id', n.id || String(idx + 1));
-                    fetch('/api/prensa_admin.php?action=delete', { method: 'POST', body: fd })
-                        .then(function (r) { return r.json(); })
-                        .then(function (res) {
-                            if (res && res.success) {
-                                cargarListaNoticias(true);
-                            } else {
-                                alert((res && res.error) || 'No se pudo eliminar la noticia.');
-                            }
-                        })
-                        .catch(function () { alert('Error de conexión con el servidor PHP.'); });
                 });
             });
         }
@@ -2773,7 +2756,7 @@
                 })
                 .catch(function (err) {
                     if (msgContacto) {
-                        msgContacto.textContent = (err && err.error) || 'No se pudo enviar el mensaje.Verifica que el servidor PHP esté activo.';
+                        msgContacto.textContent = (err && err.error) || 'No se pudo enviar el mensaje. Verifica que el servidor PHP esté activo.';
                         msgContacto.className = 'contacto-mensaje error';
                     }
                 })
@@ -2997,7 +2980,7 @@
                 }
 
                 var pl = $('#periodico');
-                if (pl && C.contacto && C.contacto.periodico) {
+                if (!WP.isWordPress && pl && C.contacto && C.contacto.periodico) {
                     pl.href = C.contacto.periodico;
                 }
             });

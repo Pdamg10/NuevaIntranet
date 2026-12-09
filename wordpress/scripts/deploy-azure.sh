@@ -44,6 +44,7 @@ ENV_FILE="${WP_DIR}/deploy/azure.env"
 TARGET_SLOT=""
 DO_SWAP=false
 SYNC_MEDIA=false
+INCLUDE_CUMPLEANEROS_PHOTOS=false
 DO_PULL=false
 BRANCH="copia"
 
@@ -51,7 +52,11 @@ BRANCH="copia"
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --slot)
-            TARGET_SLOT="${2:-staging}"
+            if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+                echo "ERROR: --slot requiere un nombre de slot." >&2
+                exit 1
+            fi
+            TARGET_SLOT="$2"
             shift 2
             ;;
         --swap)
@@ -62,16 +67,24 @@ while [ "$#" -gt 0 ]; do
             SYNC_MEDIA=true
             shift
             ;;
+        --include-cumpleaneros-photos)
+            INCLUDE_CUMPLEANEROS_PHOTOS=true
+            shift
+            ;;
         --pull)
             DO_PULL=true
             shift
             ;;
         --branch)
-            BRANCH="${2:-copia}"
+            if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+                echo "ERROR: --branch requiere un nombre de rama." >&2
+                exit 1
+            fi
+            BRANCH="$2"
             shift 2
             ;;
         -h|--help)
-            echo "Uso: $0 [--pull] [--branch copia] [--sync-media] [--slot staging | --swap]"
+            echo "Uso: $0 [--pull] [--branch copia] [--sync-media] [--include-cumpleaneros-photos] [--slot staging | --swap]"
             exit 0
             ;;
         *)
@@ -142,6 +155,11 @@ if [ "${SYNC_MEDIA}" = true ]; then
     trap 'rm -rf "${MEDIA_STAGE}"' EXIT
     cp -R "${REPO_DIR}/assets/img" "${MEDIA_STAGE}/img"
     rm -f "${MEDIA_STAGE}/img/productos/"*.png
+    # Privacidad: excluir retratos individuales de trabajadores del Blob público salvo opt-in explícito
+    # (se conservan únicamente las siluetas genéricas silueta_femenina.png y silueta_masculina.png).
+    if [ "${INCLUDE_CUMPLEANEROS_PHOTOS}" != true ] && [ -d "${MEDIA_STAGE}/img/cumpleaneros" ]; then
+        find "${MEDIA_STAGE}/img/cumpleaneros" -type f ! -name 'silueta_*.png' -delete
+    fi
 
     # Subir imágenes (solo optimizadas, sin PNG crudos de 25 MB en productos/)
     az storage blob upload-batch \

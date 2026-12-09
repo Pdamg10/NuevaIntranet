@@ -24,9 +24,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
     <!-- Variables corporativas compartidas con cache-busting (?v=) -->
-    <link rel="stylesheet" href="/assets/css/main.css?v=2026w">
+    <link rel="stylesheet" href="/assets/css/main.css?v=2026z7">
     <style>
         body.admin-standalone-body {
             margin: 0;
@@ -365,12 +365,9 @@
                 <div class="lg-msg" id="admLoginMsg"></div>
             </form>
             <p class="lg-foot"><i class="fas fa-user-shield"></i> Acceso solo para personal autorizado</p>
-            <details class="lg-accounts">
-                <summary><i class="fas fa-key"></i> Cuenta autorizada · Volver al Portal</summary>
-                <a href="/index.html" class="lg-acc-btn lg-portal"><span><i class="fas fa-arrow-left"></i> <strong>Portal Principal</strong></span><span class="nivel">Inicio</span></a>
-                <!-- Poblado dinámicamente desde /api/prensa_admin.php?action=accounts (solo rol admin) -->
-                <div id="admQuickAccountsList"></div>
-            </details>
+            <div class="lg-accounts">
+                <a href="/index.html" class="lg-acc-btn lg-portal"><span><i class="fas fa-arrow-left"></i> <strong>Volver al Portal Principal</strong></span><span class="nivel">Inicio</span></a>
+            </div>
         </div>
     </div>
 
@@ -421,8 +418,8 @@
 
             <!-- Aviso de contactos marcados localmente en localStorage (no borra registros en servidor) -->
             <div class="adm-marcados" id="admMarcadosBar">
-                <span><i class="fas fa-trash-can"></i> <b id="marcadosCount">0</b> contacto(s) marcado(s) para eliminar (marca local de trabajo, igual que en la página viva)</span>
-                <button type="button" id="btnDesmarcarTodos">Desmarcar todos</button>
+                <span><i class="fas fa-eye-slash"></i> <b id="marcadosCount">0</b> contacto(s) marcado(s) como ocultos en este navegador (marca local, no elimina en servidor)</span>
+                <button type="button" id="btnDesmarcarTodos">Restaurar marcas</button>
             </div>
         </div>
     </div>
@@ -504,6 +501,7 @@
         var modalBody = document.getElementById('admModalBody');
         var modalActions = document.getElementById('admModalActions');
         var lastData = null;
+        var csrfToken = '';
 
         /** Escapa caracteres HTML especiales para prevenir XSS al inyectar datos en tarjetas y modal. */
         function esc(s) {
@@ -530,9 +528,7 @@
 
         /** Copia texto al portapapeles usando Clipboard API con fallback legado (execCommand) para contextos HTTP. */
         function copiarTexto(txt, aviso) {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(txt).then(function () { alert(aviso || 'Copiado al portapapeles.'); });
-            } else {
+            var fallbackCopy = function () {
                 var ta = document.createElement('textarea');
                 ta.value = txt;
                 document.body.appendChild(ta);
@@ -540,6 +536,13 @@
                 document.execCommand('copy');
                 document.body.removeChild(ta);
                 alert(aviso || 'Copiado al portapapeles.');
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(txt)
+                    .then(function () { alert(aviso || 'Copiado al portapapeles.'); })
+                    .catch(fallbackCopy);
+            } else {
+                fallbackCopy();
             }
         }
 
@@ -741,7 +744,7 @@
                                 '<button type="button" class="c-btn c-btn-ver"><i class="fas fa-eye"></i> Ver</button>' +
                                 '<button type="button" class="c-btn c-btn-wa"><i class="fab fa-whatsapp"></i> WA</button>' +
                                 '<button type="button" class="c-btn c-btn-copy"><i class="fas fa-copy"></i> Copiar</button>' +
-                                '<button type="button" class="c-btn c-btn-del"><i class="fas fa-trash"></i> Eliminar</button>' +
+                                '<button type="button" class="c-btn c-btn-del" title="Marca local en este navegador (no borra en servidor)"><i class="fas fa-eye-slash"></i> ' + (marcados[key] ? 'Restaurar' : 'Ocultar') + '</button>' +
                             '</div>' +
                         '</article>';
                     }).join('');
@@ -848,6 +851,7 @@
                 .then(function (r) { return r.json(); })
                 .then(function (res) {
                     if (res && res.success) {
+                        if (res.csrf_token) csrfToken = res.csrf_token;
                         renderBandejas(res, false);
                     } else {
                         mostrarLogin();
@@ -868,6 +872,7 @@
             .then(function (r) { return r.json(); })
             .then(function (res) {
                 if (res && res.success && res.user) {
+                    if (res.csrf_token) csrfToken = res.csrf_token;
                     var u = res.user;
                     var esAdmin = u.rol === 'admin';
                     if (!esAdmin) {
@@ -882,6 +887,10 @@
                     msgEl.textContent = (res && res.error) || 'Credenciales inválidas.';
                     msgEl.className = 'lg-msg error';
                 }
+            })
+            .catch(function () {
+                msgEl.textContent = 'Error de conexión con el servidor. Verifica que PHP esté activo.';
+                msgEl.className = 'lg-msg error';
             });
         });
 
@@ -894,34 +903,11 @@
         });
 
         document.getElementById('btnSalirDatos').addEventListener('click', function () {
-            fetch('/api/prensa_admin.php?action=logout', { method: 'POST' }).then(mostrarLogin);
+            var headers = csrfToken ? { 'X-CSRF-Token': csrfToken } : {};
+            fetch('/api/prensa_admin.php?action=logout', { method: 'POST', headers: headers })
+                .then(function () { csrfToken = ''; mostrarLogin(); })
+                .catch(mostrarLogin);
         });
-
-        // Precarga opcional de cuenta de acceso rápido desde el backend (solo rol admin) para entornos de prueba/intranet.
-        var qList = document.getElementById('admQuickAccountsList');
-        fetch('/api/prensa_admin.php?action=accounts')
-            .then(function (r) { return r.json(); })
-            .then(function (res) {
-                var accs = (res && Array.isArray(res.accounts)) ? res.accounts : [];
-                var panelAccs = accs.filter(function (a) {
-                    return a.rol === 'admin';
-                });
-                qList.innerHTML = panelAccs.map(function (a, i) {
-                    return '<button type="button" class="lg-acc-btn" data-idx="' + i + '">' +
-                        '<span><i class="fas fa-user-check" style="color:var(--alcasa-accent);"></i> <strong>' + esc(a.usuario) + '</strong> / <code>' + esc(a.password) + '</code></span>' +
-                        '<span class="nivel">' + esc(a.nombre || a.usuario) + '</span>' +
-                    '</button>';
-                }).join('');
-                Array.prototype.forEach.call(qList.querySelectorAll('button[data-idx]'), function (b) {
-                    b.addEventListener('click', function () {
-                        var a = panelAccs[parseInt(this.getAttribute('data-idx') || '0', 10)];
-                        if (!a) return;
-                        document.getElementById('admUser').value = a.usuario;
-                        document.getElementById('admPass').value = a.password;
-                    });
-                });
-            })
-            .catch(function () {});
 
         // Arranque: verifica si existe una sesión PHP administrativa vigente.
         cargarDatos();

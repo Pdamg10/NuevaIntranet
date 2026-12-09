@@ -40,10 +40,46 @@ else
     exit 1
 fi
 
-# Crea `.env` a partir de la plantilla solo en la primera ejecución (no sobrescribe claves existentes).
+# Genera secretos aleatorios seguros para .env si el archivo aún no existe (permisos 600).
+gen_secret() {
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -base64 24 | tr -dc 'A-Za-z0-9@#%_' | head -c 22
+    else
+        tr -dc 'A-Za-z0-9@#%_' </dev/urandom | head -c 22
+    fi
+}
+
 if [ ! -f ".env" ]; then
-    cp .env.example .env
-    echo "Creado wordpress/.env desde .env.example (revisa y cambia contraseñas si es necesario)."
+    DB_PASS="$(gen_secret)"
+    ROOT_PASS="$(gen_secret)"
+    ADMIN_PASS="$(gen_secret)"
+    cat > .env <<EOF
+# Generado automáticamente por setup-local.sh (ignorado por git)
+WP_PORT=8080
+WP_HOME=http://localhost:8080
+WP_SITEURL=http://localhost:8080
+
+MYSQL_DATABASE=alcasa_wp
+MYSQL_USER=alcasa_user
+MYSQL_PASSWORD=${DB_PASS}
+MYSQL_ROOT_PASSWORD=${ROOT_PASS}
+
+WP_ADMIN_USER=alcasa_admin
+WP_ADMIN_PASSWORD=${ADMIN_PASS}
+WP_ADMIN_EMAIL=sistemas@alcasa.com.ve
+
+ALCASA_MEDIA_BASE_URL=/alcasa-media
+ALCASA_DATA_BASE_URL=/alcasa-data
+ALCASA_DATA_DIR=/var/www/alcasa-data
+ALCASA_PRIVATE_STORAGE=/var/www/alcasa-private
+ALCASA_NEWS_URL=http://alcasa.com.ve:5001
+ALCASA_MAIL_CONTACTO=
+ALCASA_MAIL_RRHH=
+ALCASA_TRUST_PROXY=0
+ALCASA_CUMPLEANEROS_REQUIRE_AUTH=0
+EOF
+    chmod 600 .env
+    echo "Creado wordpress/.env con credenciales seguras aleatorias (permisos 600)."
 fi
 
 # Cargar variables de entorno de .env
@@ -54,8 +90,13 @@ set +a
 
 WP_URL="${WP_HOME:-http://localhost:8080}"
 WP_USER="${WP_ADMIN_USER:-alcasa_admin}"
-WP_PASS="${WP_ADMIN_PASSWORD:-AlcasaAdmin#2026_Cambia}"
+WP_PASS="${WP_ADMIN_PASSWORD:-}"
 WP_EMAIL="${WP_ADMIN_EMAIL:-sistemas@alcasa.com.ve}"
+
+if [ -z "${WP_PASS}" ] || [ "${WP_PASS}" = "REEMPLAZA_CON_CLAVE_SEGURA_ADMIN" ]; then
+    echo "ERROR: Define una contraseña real en WP_ADMIN_PASSWORD dentro de wordpress/.env." >&2
+    exit 1
+fi
 
 # Asegura que el directorio del bind mount exista con el usuario actual antes de levantar Docker
 # (evita que el daemon Docker lo cree automáticamente propiedad de root).
@@ -64,6 +105,9 @@ mkdir -p wp-content/plugins/cvg-alcasa-core
 # --- Etapa 1/5: Arranque de base de datos y servidor web ---
 echo "1/5 Levantando contenedores WordPress + MySQL en ${WP_URL}..."
 "${COMPOSE_CMD[@]}" up -d db wordpress
+
+# Corrige propietario del volumen privado para que Apache/WP-CLI (`www-data`, UID 33) pueda guardar CVs.
+"${COMPOSE_CMD[@]}" exec -T -u root wordpress sh -c 'mkdir -p /var/www/alcasa-private/cv && chown -R www-data:www-data /var/www/alcasa-private && chmod 750 /var/www/alcasa-private /var/www/alcasa-private/cv'
 
 # Wrapper de WP-CLI: usa el perfil `tools` y `--rm` para no acumular contenedores detenidos.
 wp_cli() {
@@ -94,6 +138,10 @@ if ! wp_cli core is-installed >/dev/null 2>&1; then
         --admin_email="${WP_EMAIL}" \
         --skip-email
 fi
+
+# Sincroniza las URLs configuradas en `.env` (necesario al reejecutar `install-ubuntu-8080.sh --url ...`).
+wp_cli option update home "${WP_URL}" >/dev/null 2>&1 || true
+wp_cli option update siteurl "${WP_URL}" >/dev/null 2>&1 || true
 
 # La descarga del paquete de idioma requiere salida a internet; `|| true` evita fallar en LAN aislada.
 wp_cli language core install es_ES >/dev/null 2>&1 || true

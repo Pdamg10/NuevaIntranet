@@ -13,7 +13,7 @@ Portal web multipágina en HTML5, CSS3 y JavaScript vanilla (`assets/css/main.cs
 
 ## Modules
 
-- `Portal Público` (`index.html`, `productos.html`, `galeria.html`, `assets/js/app.js`, `data/contenido.json`) — Inicio institucional, catálogo de 32 productos con ficha técnica, galería multimedia y formularios.
+- `Portal Público` (`index.html`, `productos.html`, `galeria.html`, `assets/js/app.js`, `data/contenido.json`) — Inicio institucional, catálogo de 33 productos con ficha técnica, galería multimedia y formularios.
 - `Prensa y Periódico Digital` (`prensa.html`, `minimal.html`, `api/noticias.php`, `data/noticias.json`) — Consulta pública paginada de noticias (1–72) y vista individual conectada a `:5001`.
 - `Panel Administrativo y Formularios` (`contactos.html`, `api/contacto.php`, `api/cv.php`, `api/admin_datos.php`, `api/prensa_admin.php`, `api/_lib.php`) — Recepción y gestión exclusiva (`admin`) de contactos comerciales y postulaciones de CV.
 - `Nuestros Cumpleañeros` (`sitio/Empresa/CA/index.html`, `assets/js/cumpleanos.js`, `tools/generar_cumpleaneros.py`) — Cumpleaños del personal (3.543 registros en `data/cumpleaneros.json`, no versionado).
@@ -37,7 +37,12 @@ Portal web multipágina en HTML5, CSS3 y JavaScript vanilla (`assets/css/main.cs
 
 ## Known issues / gotchas
 
-- **Transición de puerto (`8070` → `8080`):** actualmente el sitio se maneja desde el puerto `8070`, pero debe quedar listo para pasar a **WordPress** y subirse al puerto `8080` sin incidencias (evitar rutas absolutas acopladas al puerto `8070` o estructuras incompatibles con WordPress).
+- **Transición de puerto (`8070` → `8080`):** 0 referencias hardcodeadas a `8070` en código fuente; listo para despliegue WordPress en Ubuntu `:8080` y Microsoft Azure.
+- **Historial Git previo de PII/secretos (`2026-12-09`):** `data/cumpleaneros.json`, `storage/usuarios_config.json` y los 3.355 retratos de `assets/img/cumpleaneros/*.jpg` ya fueron retirados del índice actual (`git rm --cached`) y excluidos en `.gitignore`, pero si el repositorio fue público anteriormente se recomienda rotar la contraseña administrativa local y evaluar purga de historial (`git filter-repo`).
+- **Pendientes operativos menores (requieren entorno vivo/red):**
+  - Generar hashes SHA-384 reales (`integrity="..."`) para los CDN externos (Font Awesome, `canvas-confetti`, `html2canvas`, `jspdf`) cuando haya conectividad, o auto-hospedarlos en intranet.
+  - En producción Azure, migrar el firewall de Azure MySQL Flexible Server (`--public-access 0.0.0.0`) a Private Endpoint / VNet Integration o lista de IPs salientes del App Service.
+  - Refrescar `graphify-out/GRAPH_REPORT.md` cuando la CLI `graphify` esté instalada en el equipo (actualmente refleja commit `914a6477`).
 
 ## Recent decisions
 
@@ -46,8 +51,8 @@ Portal web multipágina en HTML5, CSS3 y JavaScript vanilla (`assets/css/main.cs
 ## Current focus
 
 - **Alcance activo:** Página principal (`index.html`) y Galería (`galeria.html`).
-- **Estado reciente (`2026-11-30`):**
-  - Completada y verificada la documentación técnica interna en español en los **54 archivos fuente** del repositorio (portal raíz HTML/CSS/JS/PHP/Python/seguridad + paquete completo `wordpress/`), con cero cambios funcionales (`php -l` 22/22, `node --check` 5/5 + inline HTML, `bash -n` 7/7, `py_compile`, XML/YAML/INI y paridad CSS raíz ↔ WordPress). Registrada en `INFORME_DE_CAMBIOS.md` (sección `3.17`) y reflejada en `informe_de_cambios.odt`.
-  - Estado previo (`2026-11-27`, secciones `3.12` a `3.16`): mejoras de página principal, mascota fija en Empresa, retiro del botón «Ampliar fotografía», catálogo de 33 productos con 9 fotos recortadas, galería compacta 1:1, paquete `wordpress/` (Fases A, B y C) y manuales (`README.md`, `MANUAL_DE_USUARIO.md`, `MANUAL_DE_ADMINISTRADOR.md`).
-- **Zonas intocables:** Mantener intacta la versión HTML/PHP de la raíz hasta confirmar el cutover en producción.
-- **Próximo hito:** Ejecutar `./wordpress/scripts/install-ubuntu-8080.sh` en el servidor Ubuntu y `./wordpress/deploy/azure-provision.sh` + `./wordpress/scripts/deploy-azure.sh` en Microsoft Azure.
+- **Estado reciente (`2026-12-09`):**
+  - Completada y verificada la **remediación integral de auditoría (`P0 → P3`)** tanto en el portal raíz HTML/PHP como en el paquete `wordpress/` (Ubuntu `:8080` y Microsoft Azure): higiene PII en Git, eliminación de credenciales expuestas, CSRF/sesiones/MIME fail-closed/anti-XSS/anti-SSRF, permisos Docker `wp_private_storage`, datos fuera de webroot, startup script Nginx + `wp-config-azure-snippet.php`, `33 productos` sincronizados y `?v=2026z7` unificado. Verificada (`php -l` 23/23, `node --check` + inline HTML, `bash -n` 8/8, `py_compile`, smoke tests PHP y rebuild de `wordpress/dist/*.zip`). Registrada en `INFORME_DE_CAMBIOS.md` (sección `3.18`) y `informe_de_cambios.odt`.
+  - Estado previo (`2026-11-30`): documentación técnica interna en español en los 54 archivos fuente (`INFORME_DE_CAMBIOS.md` sección `3.17`).
+- **Zonas intocables:** Evitar cambios no aprobados tras el cutover; cualquier modificación futura debe quedar registrada en `INFORME_DE_CAMBIOS.md`.
+- **Próximo hito:** Revisar `git diff` / commitear y subir a `copia`, luego ejecutar `./wordpress/scripts/install-ubuntu-8080.sh` en Ubuntu y `./wordpress/deploy/azure-provision.sh` + `./wordpress/scripts/deploy-azure.sh --sync-media` en Microsoft Azure.

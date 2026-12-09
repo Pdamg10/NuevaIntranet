@@ -1,0 +1,11 @@
+# Protección de archivos de datos sensibles en Apache (complementa storage/.htaccess y web.config).
+# Impide la descarga directa por HTTP de semillas CSV y del directorio de cumpleañeros.
+<FilesMatch "(?i)(\.csv$|cumpleaneros\.json$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>

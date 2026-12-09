@@ -5,7 +5,7 @@
 
 ## Portal Público (Inicio, Productos y Galería)
 
-- **Purpose:** Presentación institucional de CVG Alcasa, catálogo oficial de 32 productos con ficha técnica modal, galería multimedia (videos, Colada Continua y fotos) y formularios públicos.
+- **Purpose:** Presentación institucional de CVG Alcasa, catálogo oficial de 33 productos con ficha técnica modal, galería multimedia (videos, Colada Continua y fotos) y formularios públicos.
 - **Entry points:** `index.html`, `productos.html`, `galeria.html`, `assets/js/app.js`, `assets/css/main.css`
 - **Depends on:** `data/contenido.json`, `assets/img/`, `assets/media/`, `api/contacto.php`, `api/cv.php`, `api/noticias.php`
 - **Depended on by:** Visitantes públicos y personal interno
@@ -33,7 +33,7 @@
 - **Entry points:** `sitio/Empresa/CA/index.html`, `assets/js/cumpleanos.js`, `assets/css/cumpleanos.css`, `tools/generar_cumpleaneros.py`
 - **Depends on:** `data/cumpleaneros.json`, `assets/img/cumpleaneros/`, `assets/css/main.css`
 - **Depended on by:** Menú Extranet del portal
-- **Notes:** `data/cumpleaneros.json` contiene datos personales reales y está excluido en `.gitignore`.
+- **Notes:** `data/cumpleaneros.json` y los retratos individuales (`assets/img/cumpleaneros/*.jpg`) fueron retirados del índice Git (`2026-12-09`) y permanecen solo en disco local; en Git solo se conservan las siluetas genéricas. En WordPress/Azure su acceso se controla con `ALCASA_CUMPLEANEROS_REQUIRE_AUTH`.
 
 ## Infraestructura y Seguridad Estática
 
@@ -41,4 +41,4 @@
 - **Entry points:** `web.config`, `storage/.htaccess`, `.gitignore`
 - **Depends on:** Configuración del servidor web (IIS o Apache)
 - **Depended on by:** Todo el portal en despliegue
-- **Notes:** `data/contactos-semilla.csv` y `data/postulaciones-semilla.csv` SÍ están versionados (cuidado si el repositorio es público).
+- **Notes:** `data/contactos-semilla.csv` y `data/postulaciones-semilla.csv` contienen únicamente datos sintéticos y están protegidos contra descarga HTTP directa por `data/.htaccess` (Apache) y `web.config` (IIS).

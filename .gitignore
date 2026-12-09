@@ -1,8 +1,20 @@
-# Datos generados en ejecución: NUNCA versionar (contienen datos personales)
+# Datos generados en ejecución y credenciales: NUNCA versionar (contienen datos personales o secretos)
 storage/*.csv
 storage/cv/
+storage/cache/
+storage/usuarios_config.json
+
+# Datos personales de trabajadores (cumpleañeros y fotografías individuales)
+data/cumpleaneros.json
+assets/img/cumpleaneros/*.jpg
+assets/img/cumpleaneros/*.jpeg
+assets/img/cumpleaneros/*.png
+!assets/img/cumpleaneros/silueta_femenina.png
+!assets/img/cumpleaneros/silueta_masculina.png
+
 # Temporales
 Thumbs.db
 .DS_Store
 *.suo
-data/cumpleaneros.json
+__pycache__/
+*.pyc

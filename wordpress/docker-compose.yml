@@ -7,15 +7,15 @@
 #   - wpcli     : Utilidad WP-CLI bajo perfil "tools" (no arranca por defecto;
 #                 se invoca puntualmente vía `docker compose --profile tools run`).
 #
-# Variables de entorno:
-#   Se leen automáticamente desde `wordpress/.env` (ver `.env.example`).
-#   Los valores tras `:-` son respaldos solo para desarrollo local; en Ubuntu
-#   de pruebas o producción deben definirse claves fuertes en `.env`.
+# Seguridad:
+#   - MYSQL_PASSWORD y MYSQL_ROOT_PASSWORD son OBLIGATORIAS en `wordpress/.env`
+#     (sin contraseñas débiles embebidas en Git).
+#   - `../data` se monta FUERA de `/var/www/html` (`/var/www/alcasa-data:ro`)
+#     para impedir la descarga directa por HTTP de `cumpleaneros.json` o CSVs.
+#   - `wp_private_storage` se monta en `wordpress` y `wpcli` (`/var/www/alcasa-private`).
 # ==============================================================================
 
 services:
-  # Base de datos relacional para WordPress y tablas personalizadas del plugin
-  # cvg-alcasa-core (contactos, postulaciones, etc.).
   db:
     image: mysql:8.0
     container_name: alcasa-wp-db
@@ -23,69 +23,67 @@ services:
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE:-alcasa_wp}
       MYSQL_USER: ${MYSQL_USER:-alcasa_user}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-AlcasaDev#2026_CambiaEstaClave}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-AlcasaRoot#2026_CambiaEstaClave}
-    # utf8mb4 garantiza compatibilidad completa con tildes, eñes y caracteres Unicode.
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Define MYSQL_PASSWORD en wordpress/.env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Define MYSQL_ROOT_PASSWORD en wordpress/.env}
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
-      # Volumen nombrado persistente: sobrevive a recreaciones y actualizaciones.
       - wp_db_data:/var/lib/mysql
-    # Healthcheck requerido por `depends_on.condition: service_healthy` en wordpress/wpcli.
-    # Se usa `$$` para que Docker Compose no interpole las variables antes de enviarlas al contenedor.
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD --silent"]
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h localhost -u$$MYSQL_USER --silent"]
       interval: 10s
       timeout: 5s
       retries: 10
 
-  # Aplicación web principal (WordPress + Apache + tema/plugin CVG Alcasa).
   wordpress:
     image: wordpress:php8.2-apache
     container_name: alcasa-wp-app
     restart: unless-stopped
-    # Espera a que MySQL acepte conexiones reales antes de iniciar Apache/WordPress.
     depends_on:
       db:
         condition: service_healthy
     ports:
-      # Publica el puerto 80 interno del contenedor en :8080 (configurable vía WP_PORT).
       - "${WP_PORT:-8080}:80"
     environment:
+      WP_HOME: ${WP_HOME:-http://localhost:8080}
+      WP_SITEURL: ${WP_SITEURL:-http://localhost:8080}
       WORDPRESS_DB_HOST: db:3306
       WORDPRESS_DB_NAME: ${MYSQL_DATABASE:-alcasa_wp}
       WORDPRESS_DB_USER: ${MYSQL_USER:-alcasa_user}
-      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-AlcasaDev#2026_CambiaEstaClave}
-      # Rutas e integraciones consumidas por el tema cvg-alcasa y el plugin cvg-alcasa-core.
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:?Define MYSQL_PASSWORD en wordpress/.env}
       ALCASA_MEDIA_BASE_URL: ${ALCASA_MEDIA_BASE_URL:-/alcasa-media}
       ALCASA_DATA_BASE_URL: ${ALCASA_DATA_BASE_URL:-/alcasa-data}
+      ALCASA_DATA_DIR: ${ALCASA_DATA_DIR:-/var/www/alcasa-data}
+      ALCASA_PRIVATE_STORAGE: ${ALCASA_PRIVATE_STORAGE:-/var/www/alcasa-private}
       ALCASA_NEWS_URL: ${ALCASA_NEWS_URL:-http://alcasa.com.ve:5001}
-      # Bloque PHP inyectado en wp-config.php al inicializar el contenedor.
-      # Fijar WP_HOME/WP_SITEURL por constante evita redirecciones rotas al cambiar de host/puerto.
-      # ALCASA_PRIVATE_STORAGE apunta fuera de /var/www/html para impedir acceso HTTP directo a CVs.
+      ALCASA_MAIL_CONTACTO: ${ALCASA_MAIL_CONTACTO:-}
+      ALCASA_MAIL_RRHH: ${ALCASA_MAIL_RRHH:-}
+      ALCASA_TRUST_PROXY: ${ALCASA_TRUST_PROXY:-0}
+      ALCASA_CUMPLEANEROS_REQUIRE_AUTH: ${ALCASA_CUMPLEANEROS_REQUIRE_AUTH:-0}
       WORDPRESS_CONFIG_EXTRA: |
-        define('WP_HOME', getenv('WP_HOME') ?: '${WP_HOME:-http://localhost:8080}');
-        define('WP_SITEURL', getenv('WP_SITEURL') ?: '${WP_SITEURL:-http://localhost:8080}');
+        define('WP_HOME', getenv('WP_HOME') ?: 'http://localhost:8080');
+        define('WP_SITEURL', getenv('WP_SITEURL') ?: 'http://localhost:8080');
         define('ALCASA_MEDIA_BASE_URL', getenv('ALCASA_MEDIA_BASE_URL') ?: '/alcasa-media');
         define('ALCASA_DATA_BASE_URL', getenv('ALCASA_DATA_BASE_URL') ?: '/alcasa-data');
+        define('ALCASA_DATA_DIR', getenv('ALCASA_DATA_DIR') ?: '/var/www/alcasa-data');
+        define('ALCASA_PRIVATE_STORAGE', getenv('ALCASA_PRIVATE_STORAGE') ?: '/var/www/alcasa-private');
         define('ALCASA_NEWS_URL', getenv('ALCASA_NEWS_URL') ?: 'http://alcasa.com.ve:5001');
-        define('ALCASA_PRIVATE_STORAGE', '/var/www/alcasa-private');
+        define('ALCASA_MAIL_CONTACTO', getenv('ALCASA_MAIL_CONTACTO') ?: '');
+        define('ALCASA_MAIL_RRHH', getenv('ALCASA_MAIL_RRHH') ?: '');
+        define('ALCASA_TRUST_PROXY', getenv('ALCASA_TRUST_PROXY') === '1');
+        define('ALCASA_CUMPLEANEROS_REQUIRE_AUTH', getenv('ALCASA_CUMPLEANEROS_REQUIRE_AUTH') === '1');
     volumes:
-      # Núcleo de WordPress, wp-config.php, .htaccess y wp-content/uploads persistentes.
       - wp_core_data:/var/www/html
-      # Límites PHP personalizados (CVs <= 10 MB y multimedia) montados en solo lectura.
       - ./config/uploads.ini:/usr/local/etc/php/conf.d/uploads.ini:ro
-      # Bind mounts del código versionado en Git para reflejar cambios sin reconstruir imagen.
       - ./wp-content/themes/cvg-alcasa:/var/www/html/wp-content/themes/cvg-alcasa
       - ./wp-content/plugins/cvg-alcasa-core:/var/www/html/wp-content/plugins/cvg-alcasa-core
-      # Media y datos compartidos en solo lectura para no duplicar 174 MB dentro de wordpress/
+      # Media pública compartida en solo lectura (evita duplicar 174 MB en Git)
       - ../assets/img:/var/www/html/alcasa-media/img:ro
       - ../assets/media:/var/www/html/alcasa-media/media:ro
-      - ../data:/var/www/html/alcasa-data:ro
-      # Almacenamiento privado fuera de la raíz web (CVs subidos en Fase B)
+      # Datos montados FUERA de /var/www/html para impedir descarga directa por HTTP
+      - ../data:/var/www/alcasa-data:ro
+      # Almacenamiento privado fuera de la raíz web (CVs subidos)
       - wp_private_storage:/var/www/alcasa-private
 
-  # Contenedor efímero de WP-CLI para automatizar instalación, páginas y caché.
-  # Pertenece al perfil "tools" para no quedar levantado con `docker compose up -d`.
   wpcli:
     image: wordpress:cli-php8.2
     container_name: alcasa-wp-cli
@@ -93,25 +91,30 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    # Ejecuta como UID/GID 33 (www-data) para mantener consistencia de permisos con Apache
-    # al escribir en wp_core_data (.htaccess, traducciones, etc.).
     user: "33:33"
     environment:
+      WP_HOME: ${WP_HOME:-http://localhost:8080}
+      WP_SITEURL: ${WP_SITEURL:-http://localhost:8080}
       WORDPRESS_DB_HOST: db:3306
       WORDPRESS_DB_NAME: ${MYSQL_DATABASE:-alcasa_wp}
       WORDPRESS_DB_USER: ${MYSQL_USER:-alcasa_user}
-      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:-AlcasaDev#2026_CambiaEstaClave}
+      WORDPRESS_DB_PASSWORD: ${MYSQL_PASSWORD:?Define MYSQL_PASSWORD en wordpress/.env}
       ALCASA_MEDIA_BASE_URL: ${ALCASA_MEDIA_BASE_URL:-/alcasa-media}
       ALCASA_DATA_BASE_URL: ${ALCASA_DATA_BASE_URL:-/alcasa-data}
+      ALCASA_DATA_DIR: ${ALCASA_DATA_DIR:-/var/www/alcasa-data}
+      ALCASA_PRIVATE_STORAGE: ${ALCASA_PRIVATE_STORAGE:-/var/www/alcasa-private}
       ALCASA_NEWS_URL: ${ALCASA_NEWS_URL:-http://alcasa.com.ve:5001}
+      ALCASA_MAIL_CONTACTO: ${ALCASA_MAIL_CONTACTO:-}
+      ALCASA_MAIL_RRHH: ${ALCASA_MAIL_RRHH:-}
+      ALCASA_TRUST_PROXY: ${ALCASA_TRUST_PROXY:-0}
+      ALCASA_CUMPLEANEROS_REQUIRE_AUTH: ${ALCASA_CUMPLEANEROS_REQUIRE_AUTH:-0}
     volumes:
       - wp_core_data:/var/www/html
       - ./wp-content/themes/cvg-alcasa:/var/www/html/wp-content/themes/cvg-alcasa
       - ./wp-content/plugins/cvg-alcasa-core:/var/www/html/wp-content/plugins/cvg-alcasa-core
-      - ../data:/var/www/html/alcasa-data:ro
+      - ../data:/var/www/alcasa-data:ro
+      - wp_private_storage:/var/www/alcasa-private
 
-# Volúmenes nombrados administrados por Docker (se conservan en actualizaciones;
-# nunca ejecutar `docker compose down -v` en un entorno con datos reales).
 volumes:
   wp_db_data:
   wp_core_data:

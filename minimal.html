@@ -23,9 +23,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" crossorigin="anonymous" referrerpolicy="no-referrer">
     <!-- Variables y base visual corporativa con cache-busting (?v=) -->
-    <link rel="stylesheet" href="/assets/css/main.css?v=2026w">
+    <link rel="stylesheet" href="/assets/css/main.css?v=2026z7">
     <style>
         body.admin-standalone-body {
             margin: 0;
@@ -527,7 +527,7 @@
                 <p><strong>Gerencia de Comunicación Estratégica</strong><br>CVG Alcasa</p>
                 <p><strong>Dirección:</strong><br>Zona Industrial Matanzas, Puerto Ordaz, Estado Bolívar, Venezuela.</p>
                 <p><strong>Teléfonos:</strong><br>Extensiones: 1394 (Gerencia de Sistemas y Organización)<br>1028 (Gerencia de Comunicación Estratégica)</p>
-                <p><strong>Correo electrónico:</strong><br><a href="mailto:sebastian.marcano@alcasa.com.ve">sebastian.marcano@alcasa.com.ve</a></p>
+                <p><strong>Correo electrónico:</strong><br><a href="mailto:comercializacion@alcasa.com.ve">comercializacion@alcasa.com.ve</a></p>
                 <p><strong>Horario de atención:</strong><br>Lunes a viernes de 7:00 a.m. a 3:00 p.m.</p>
                 <p>Estamos a su disposición para cualquier consulta o sugerencia.</p>
             </div>
@@ -539,7 +539,7 @@
 
     <footer class="pd-footer">
         <div class="pd-container">
-            <p>&copy; 2024 - CVG Alcasa - Gerencia de Comunicación Estratégica</p>
+            <p>&copy; 2026 - CVG Alcasa - Gerencia de Comunicación Estratégica</p>
             <p style="font-size:0.75rem; margin-top:0.2rem;">
                 <a onclick="openModal('aviso')">Aviso Legal</a> &nbsp;|&nbsp;
                 <a onclick="openModal('privacidad')">Política de Privacidad</a> &nbsp;|&nbsp;
@@ -780,8 +780,8 @@
                 url: url,
                 titulo: h1 ? h1.textContent.trim() : 'Comunicado',
                 subtitulo: sub ? sub.textContent.trim() : '',
-                autor: metaLines.length ? String(metaLines[0].textContent || '').replace('👤', '').trim() : 'Comunicación Estratégica',
-                fecha: metaLines.length ? String(metaLines[1].textContent || '').replace('📅', '').trim() : '',
+                autor: metaLines.length > 0 ? String(metaLines[0].textContent || '').replace('👤', '').trim() : 'Comunicación Estratégica',
+                fecha: metaLines.length > 1 ? String(metaLines[1].textContent || '').replace('📅', '').trim() : '',
                 categoria: (art.querySelector('.meta-detalle .categoria') || {}).textContent ? art.querySelector('.meta-detalle .categoria').textContent.trim() : 'Institucional',
                 imagen: img ? absPortalUrl(img.getAttribute('src')) : '',
                 nombreArchivo: nombre.replace('📎', '').trim(),
@@ -790,14 +790,50 @@
         }
 
         /**
+         * Valida URLs seguras (permite solo `http://`, `https://` o ruta relativa `/`).
+         */
+        function safeUrl(u) {
+            var s = String(u == null ? '' : u).trim();
+            if (!s) return '';
+            return /^(https?:\/\/|\/(?!\/))/i.test(s) ? s : '';
+        }
+
+        /**
+         * Defensa en profundidad cliente contra XSS al renderizar cuerpo HTML de noticias.
+         */
+        function sanitizarHtmlEditorial(rawHtml) {
+            var str = String(rawHtml || '').trim();
+            if (!str) return '';
+            if (!/<[a-z][\s\S]*>/i.test(str)) {
+                return '<p>' + esc(str).replace(/\r?\n/g, '<br>') + '</p>';
+            }
+            var tpl = document.createElement('template');
+            tpl.innerHTML = str;
+            var blocked = tpl.content.querySelectorAll('script,style,iframe,object,embed,form,input,button,svg,math');
+            Array.prototype.forEach.call(blocked, function (el) { el.remove(); });
+            Array.prototype.forEach.call(tpl.content.querySelectorAll('*'), function (el) {
+                Array.prototype.slice.call(el.attributes).forEach(function (attr) {
+                    var name = attr.name.toLowerCase();
+                    var val = String(attr.value || '').trim();
+                    if (name.indexOf('on') === 0 || name === 'style') {
+                        el.removeAttribute(attr.name);
+                    } else if ((name === 'href' || name === 'src') && !safeUrl(val)) {
+                        el.removeAttribute(attr.name);
+                    }
+                });
+            });
+            return tpl.innerHTML;
+        }
+
+        /**
          * Renderiza el artículo individual en #vistaNoticia, almacena en detalleCache y enlaza
-         * botones de compartir, copiar URL y volver. Nota de seguridad: d.cuerpo se inserta como
-         * HTML enriquecido asumiendo sanitización previa en /api/noticias.php o el portal origen.
+         * botones de compartir, copiar URL y volver, aplicando sanitización HTML y validación de URLs.
          */
         function pintarDetalle(d) {
             detalleCache[String(d.id)] = d;
             var esVivo = d.esVivo;
-            var urlDetalle = esVivo ? d.url : (location.origin + location.pathname + '?noticia=' + encodeURIComponent(d.id));
+            var urlDetalle = safeUrl(esVivo ? d.url : (location.origin + location.pathname + '?noticia=' + encodeURIComponent(d.id))) || (location.origin + location.pathname);
+            var imgSegura = safeUrl(d.imagen);
             var seccion = document.getElementById('vistaNoticia');
             seccion.innerHTML =
                 '<article class="pd-detalle">' +
@@ -818,17 +854,17 @@
                         '<button type="button" class="pd-sh cp" id="btnCopiarEnlace"><i class="fas fa-link"></i> Copiar</button>' +
                     '</div>' +
                     '<div class="pd-tabloide">' +
-                        (d.imagen
+                        (imgSegura
                             ? '<div class="pd-imagen-principal">' +
-                                  '<a href="' + esc(d.imagen) + '" target="_blank" rel="noopener"><img src="' + esc(d.imagen) + '" alt="Imagen principal"></a>' +
+                                  '<a href="' + esc(imgSegura) + '" target="_blank" rel="noopener"><img src="' + esc(imgSegura) + '" alt="Imagen principal"></a>' +
                                   (d.nombreArchivo ? '<div class="pd-nombre-archivo"><i class="fas fa-paperclip"></i> ' + esc(d.nombreArchivo) + '</div>' : '') +
                                   '<div class="pd-img-btns">' +
-                                      '<a class="pd-mini-btn" href="' + esc(d.imagen) + '" target="_blank" rel="noopener"><i class="fas fa-eye"></i> Ver</a>' +
-                                      '<a class="pd-mini-btn" href="' + esc(d.imagen) + '" download><i class="fas fa-download"></i> Descargar</a>' +
+                                      '<a class="pd-mini-btn" href="' + esc(imgSegura) + '" target="_blank" rel="noopener"><i class="fas fa-eye"></i> Ver</a>' +
+                                      '<a class="pd-mini-btn" href="' + esc(imgSegura) + '" download><i class="fas fa-download"></i> Descargar</a>' +
                                   '</div>' +
                               '</div>'
                             : '') +
-                        '<div class="pd-texto">' + (d.cuerpo || ('<p>' + esc(d.resumen || '') + '</p>')) + '</div>' +
+                        '<div class="pd-texto">' + sanitizarHtmlEditorial(d.cuerpo || d.resumen || '') + '</div>' +
                     '</div>' +
                     '<div class="pd-acciones-detalle">' +
                         '<button type="button" class="btn-volver" id="btnVolverDetalle"><i class="fas fa-arrow-left"></i> Volver</button>' +

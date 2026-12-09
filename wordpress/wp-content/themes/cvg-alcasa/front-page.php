@@ -269,7 +269,7 @@ get_header();
                     </h2>
                     <p>
                         Productos destacados del Catálogo Oficial CVG Alcasa 2025 — Explora nuestra sección completa con
-                        los 32 productos en orden
+                        los 33 productos en orden
                     </p>
                 </div>
 
@@ -297,7 +297,7 @@ get_header();
                             </p>
                             <ul class="product-showcase-specs">
                                 <li>
-                                    <strong><i class="fas fa-Atom"></i> Aleación:</strong> 6063 / S6063
+                                    <strong><i class="fas fa-atom"></i> Aleación:</strong> 6063 / S6063
                                 </li>
                                 <li>
                                     <strong><i class="fas fa-fire-flame-curved"></i> Temple:</strong> T5 (Homogenizado)
@@ -439,7 +439,7 @@ get_header();
 
                             <!-- Cuadrícula ordenada de especificaciones técnicas -->
                             <div class="ficha-section-subtitle">
-                                <i class="fas fa-Sliders"></i> Especificaciones Metalúrgicas y Técnicas de Fábrica
+                                <i class="fas fa-sliders"></i> Especificaciones Metalúrgicas y Técnicas de Fábrica
                             </div>
                             <div class="ficha-grid">
                                 <div class="ficha-item">
@@ -530,12 +530,12 @@ get_header();
                     </div>
                 </div>
 
-                <!-- CTA PRINCIPAL A LA SECCIÓN COMPLETA DE PRODUCTOS (32 PRODUCTOS EN ORDEN) -->
+                <!-- CTA PRINCIPAL A LA SECCIÓN COMPLETA DE PRODUCTOS (33 PRODUCTOS EN ORDEN) -->
                 <div class="productos-home-cta-banner">
                     <div class="productos-home-cta-text">
                         <h4>
                             <i class="fas fa-boxes-stacked" style="color: var(--alcasa-accent-light)"></i> Catálogo
-                            Completo CVG Alcasa 2025 (32 Productos en Orden)
+                            Completo CVG Alcasa 2025 (33 Productos en Orden)
                         </h4>
                         <p>
                             Explora todos nuestros productos de Fundición (Cilindros), Extrusión (Tubos, Ángulos,
@@ -545,7 +545,7 @@ get_header();
                     </div>
                     <div class="productos-home-cta-buttons">
                         <a href="<?php echo esc_url( cvg_alcasa_page_url( 'productos' ) ); ?>" class="btn-ver-todos-productos">
-                            <i class="fas fa-th-list"></i> Ver Todos los Productos (32)
+                            <i class="fas fa-th-list"></i> Ver Todos los Productos (33)
                             <i class="fas fa-arrow-right"></i>
                         </a>
                         <a
@@ -568,7 +568,7 @@ get_header();
                         ><i class="fas fa-cubes"></i> Perfilería / Extrusión (24)</a
                     >
                     <a href="<?php echo esc_url( add_query_arg( array( 'linea' => 'Laminación' ), cvg_alcasa_page_url( 'productos' ) ) ); ?>" class="btn-outline-corp"
-                        ><i class="fas fa-layer-group"></i> Laminados / Laminación (6)</a
+                        ><i class="fas fa-layer-group"></i> Laminados / Laminación (7)</a
                     >
                 </div>
 
@@ -700,7 +700,7 @@ get_header();
                         <div class="ficha-actions">
                             <a
                                 id="noticiaPanelLink"
-                                href="http://alcasa.com.ve:5001/?page=1"
+                                href="<?php echo esc_url( cvg_alcasa_news_portal_url() . '/?page=1' ); ?>"
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 class="btn-ver-todos-productos"
@@ -799,7 +799,7 @@ get_header();
                         <form
                             id="formPostulacionCV"
                             class="cv-form"
-                            action="/api/cv.php"
+                            action="<?php echo esc_url( rest_url( 'alcasa/v1/cv' ) ); ?>"
                             method="POST"
                             enctype="multipart/form-data"
                             autocomplete="off"
@@ -1711,6 +1711,9 @@ get_header();
                                         </option>
                                         <option value="Láminas de aluminio Frescalum Sinusoidal (Laminación)">
                                             Láminas Frescalum Sinusoidal (Laminación)
+                                        </option>
+                                        <option value="Rollo Cinta (Laminación)">
+                                            Rollo Cinta (Laminación)
                                         </option>
                                         <option value="Tubería Redonda, Rectangular y Cuadrada (Extrusión)">
                                             Tubería Redonda, Rectangular y Cuadrada (Extrusión)

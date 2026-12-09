@@ -226,7 +226,9 @@ function cvg_alcasa_frontend_config(): array {
 		'mediaBaseUrl'        => cvg_alcasa_media_base_url(),
 		'dataBaseUrl'         => $data_base,
 		'restUrl'             => $rest_base,
-		'nonce'               => wp_create_nonce( 'wp_rest' ),
+		// Solo inyecta nonce `wp_rest` cuando existe sesión autenticada: para visitantes anónimos
+		// un nonce caducado (>24h o página cacheada) haría que WP rechazara POST /contacto y /cv con 403.
+		'nonce'               => is_user_logged_in() ? wp_create_nonce( 'wp_rest' ) : '',
 		'newsPortalUrl'       => cvg_alcasa_news_portal_url(),
 		'contenidoUrl'        => $plugin_active ? ( $rest_base . '/contenido' ) : ( $data_base . '/contenido.json' ),
 		'noticiasUrl'         => $plugin_active ? ( $rest_base . '/noticias' ) : '',

@@ -69,8 +69,16 @@ fi
 # Generación automática de clave fuerte para MySQL Flexible Server si no se definió manualmente.
 # El sufijo `A9#` asegura cumplimiento de complejidad (mayúscula, dígito y símbolo) exigido por Azure.
 if [ -z "${AZURE_MYSQL_ADMIN_PASSWORD:-}" ]; then
-    AZURE_MYSQL_ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9@#%_' | head -c 22)A9#"
-    sed -i "s|^AZURE_MYSQL_ADMIN_PASSWORD=.*|AZURE_MYSQL_ADMIN_PASSWORD=\"${AZURE_MYSQL_ADMIN_PASSWORD}\"|" "${ENV_FILE}"
+    if command -v openssl >/dev/null 2>&1; then
+        AZURE_MYSQL_ADMIN_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9@#%_' | head -c 22)A9#"
+    else
+        AZURE_MYSQL_ADMIN_PASSWORD="$(tr -dc 'A-Za-z0-9@#%_' </dev/urandom | head -c 22)A9#"
+    fi
+    if grep -q '^AZURE_MYSQL_ADMIN_PASSWORD=' "${ENV_FILE}"; then
+        sed -i "s|^AZURE_MYSQL_ADMIN_PASSWORD=.*|AZURE_MYSQL_ADMIN_PASSWORD=\"${AZURE_MYSQL_ADMIN_PASSWORD}\"|" "${ENV_FILE}"
+    else
+        printf '\nAZURE_MYSQL_ADMIN_PASSWORD="%s"\n' "${AZURE_MYSQL_ADMIN_PASSWORD}" >> "${ENV_FILE}"
+    fi
     chmod 600 "${ENV_FILE}"
     echo "Generada clave segura para MySQL Flexible Server y guardada en wordpress/deploy/azure.env (permisos 600)."
 fi
@@ -167,10 +175,12 @@ az webapp update \
     --https-only true \
     --output none
 
-# --- Etapa 5/6: Inyección de App Settings (variables de entorno en runtime PHP) ---
-# - ALCASA_PRIVATE_STORAGE apunta fuera de `/home/site/wwwroot` para evitar descarga HTTP de CVs.
-# - PHP_INI_SCAN_DIR agrega `/home/site/ini` para cargar límites personalizados (ej. uploads.ini).
-echo "5/6 Configurando App Settings y variables de entorno de CVG Alcasa..."
+# --- Etapa 5/6: Inyección de App Settings (variables de entorno en runtime PHP) y startup Nginx ---
+# - ALCASA_DATA_DIR y ALCASA_PRIVATE_STORAGE apuntan FUERA de `/home/site/wwwroot`.
+# - ALCASA_TRUST_PROXY=1 habilita lectura segura de IP real tras el proxy de App Service.
+# - ALCASA_CUMPLEANEROS_REQUIRE_AUTH=1 protege el padrón de empleados en despliegues públicos.
+# - PHP_INI_SCAN_DIR agrega `/home/site/ini` (poblado por azure-startup.sh con uploads.ini).
+echo "5/6 Configurando App Settings, variables de seguridad y startup Nginx de CVG Alcasa..."
 az webapp config appsettings set \
     --resource-group "${AZURE_RESOURCE_GROUP}" \
     --name "${AZURE_WEBAPP_NAME}" \
@@ -183,12 +193,21 @@ az webapp config appsettings set \
         WORDPRESS_DB_PASSWORD="${AZURE_MYSQL_ADMIN_PASSWORD}" \
         ALCASA_MEDIA_BASE_URL="${MEDIA_BASE_URL}" \
         ALCASA_DATA_BASE_URL="/alcasa-data" \
-        ALCASA_DATA_DIR="/home/site/wwwroot/alcasa-data" \
+        ALCASA_DATA_DIR="/home/site/alcasa-data" \
         ALCASA_PRIVATE_STORAGE="/home/site/alcasa-private" \
         ALCASA_NEWS_URL="${ALCASA_NEWS_URL}" \
         ALCASA_MAIL_CONTACTO="${ALCASA_MAIL_CONTACTO:-}" \
         ALCASA_MAIL_RRHH="${ALCASA_MAIL_RRHH:-}" \
+        ALCASA_TRUST_PROXY="1" \
+        ALCASA_CUMPLEANEROS_REQUIRE_AUTH="${ALCASA_CUMPLEANEROS_REQUIRE_AUTH:-1}" \
         PHP_INI_SCAN_DIR="/usr/local/etc/php/conf.d:/home/site/ini" \
+    --output none
+
+# Configura el startup script de Nginx (rewrites WordPress + uploads.ini + traslado de alcasa-data).
+az webapp config set \
+    --resource-group "${AZURE_RESOURCE_GROUP}" \
+    --name "${AZURE_WEBAPP_NAME}" \
+    --startup-file "/home/site/wwwroot/azure-startup.sh" \
     --output none
 
 # --- Etapa 6/6: Deployment Slot 'staging' (opcional según SKU del App Service Plan) ---

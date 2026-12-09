@@ -178,10 +178,10 @@ class CVG_Alcasa_DB {
 				continue;
 			}
 
-			// Si la fecha histórica es parseable se convierte a formato MySQL UTC; de lo contrario usa hora local de WP.
+			// Si la fecha histórica es parseable se formatea en zona horaria local de WordPress (consistente con current_time('mysql')).
 			$fecha_raw = trim( (string) ( $item['fecha'] ?? '' ) );
 			$ts        = $fecha_raw ? strtotime( $fecha_raw ) : false;
-			$fecha_sql = $ts ? gmdate( 'Y-m-d H:i:s', $ts ) : current_time( 'mysql' );
+			$fecha_sql = $ts ? wp_date( 'Y-m-d H:i:s', $ts ) : current_time( 'mysql' );
 
 			// `$wpdb->insert()` prepara internamente los valores según el array de formatos (`%s`).
 			$ok = $wpdb->insert(
@@ -282,7 +282,7 @@ class CVG_Alcasa_DB {
 	 * @param int    $limit   Máximo de filas a devolver (acotado entre 1 y 1000).
 	 * @return array Lista de filas asociativas ordenadas de más reciente a más antigua.
 	 */
-	public static function list_contactos( string $search = '', string $interes = '', int $limit = 200 ): array {
+	public static function list_contactos( string $search = '', string $interes = '', int $limit = 200, int $offset = 0 ): array {
 		global $wpdb;
 		$table  = self::table_contactos();
 		$where  = array( '1=1' );
@@ -303,8 +303,10 @@ class CVG_Alcasa_DB {
 		}
 
 		$limit    = max( 1, min( 1000, $limit ) );
+		$offset   = max( 0, $offset );
 		$params[] = $limit;
-		$sql      = "SELECT * FROM {$table} WHERE " . implode( ' AND ', $where ) . ' ORDER BY fecha DESC, id DESC LIMIT %d';
+		$params[] = $offset;
+		$sql      = "SELECT * FROM {$table} WHERE " . implode( ' AND ', $where ) . ' ORDER BY fecha DESC, id DESC LIMIT %d OFFSET %d';
 
 		// `$sql` contiene únicamente identificadores estáticos y placeholders; todos los valores van en `$params`.
 		return (array) $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
@@ -321,7 +323,7 @@ class CVG_Alcasa_DB {
 	 * @param int    $limit  Máximo de filas a devolver (acotado entre 1 y 1000).
 	 * @return array Lista de filas asociativas ordenadas por fecha e ID descendente.
 	 */
-	public static function list_postulaciones( string $search = '', string $area = '', int $limit = 200 ): array {
+	public static function list_postulaciones( string $search = '', string $area = '', int $limit = 200, int $offset = 0 ): array {
 		global $wpdb;
 		$table  = self::table_postulaciones();
 		$where  = array( '1=1' );
@@ -344,8 +346,10 @@ class CVG_Alcasa_DB {
 		}
 
 		$limit    = max( 1, min( 1000, $limit ) );
+		$offset   = max( 0, $offset );
 		$params[] = $limit;
-		$sql      = "SELECT * FROM {$table} WHERE " . implode( ' AND ', $where ) . ' ORDER BY fecha DESC, id DESC LIMIT %d';
+		$params[] = $offset;
+		$sql      = "SELECT * FROM {$table} WHERE " . implode( ' AND ', $where ) . ' ORDER BY fecha DESC, id DESC LIMIT %d OFFSET %d';
 
 		return (array) $wpdb->get_results( $wpdb->prepare( $sql, $params ), ARRAY_A ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 	}

@@ -65,9 +65,11 @@ function cvg_alcasa_core_data_dir(): string {
 		$candidates[] = $env_dir;
 	}
 
-	// Volumen estándar en Docker (:8080) y despliegue en Azure App Service.
-	$candidates[] = ABSPATH . 'alcasa-data';
+	// Prioriza rutas FUERA de la raíz web (Docker `/var/www/alcasa-data`, Azure `/home/site/alcasa-data`)
+	// para impedir la exposición directa por HTTP de archivos sensibles (`cumpleaneros.json`, semillas CSV).
+	$candidates[] = '/var/www/alcasa-data';
 	$candidates[] = dirname( ABSPATH ) . '/alcasa-data';
+	$candidates[] = ABSPATH . 'alcasa-data';
 	$candidates[] = CVG_ALCASA_CORE_PATH . 'data';
 
 	foreach ( $candidates as $dir ) {
@@ -76,7 +78,7 @@ function cvg_alcasa_core_data_dir(): string {
 		}
 	}
 
-	return rtrim( ABSPATH . 'alcasa-data', '/\\' );
+	return rtrim( dirname( ABSPATH ) . '/alcasa-data', '/\\' );
 }
 
 /**
@@ -110,23 +112,68 @@ function cvg_alcasa_core_normalize_brand( string $text ): string {
  */
 function cvg_alcasa_core_csv_safe( string $value ): string {
 	$clean = trim( preg_replace( '/[\r\n]+/', ' ', $value ) ?? '' );
-	if ( '' !== $clean && in_array( $clean[0], array( '=', '+', '-', '@', "\t", "\r" ), true ) ) {
+	if ( '' !== $clean && in_array( $clean[0], array( '=', '+', '-', '@', '|', "\t", "\r" ), true ) ) {
 		return "'" . $clean;
 	}
 	return $clean;
 }
 
 /**
+ * Evalúa una bandera booleana desde constante PHP o variable de entorno.
+ */
+function cvg_alcasa_core_env_flag( string $name, bool $default = false ): bool {
+	if ( defined( $name ) ) {
+		$val = constant( $name );
+		if ( is_bool( $val ) ) {
+			return $val;
+		}
+		return in_array( strtolower( trim( (string) $val ) ), array( '1', 'true', 'yes', 'on' ), true );
+	}
+	$env = getenv( $name );
+	if ( false === $env || '' === trim( (string) $env ) ) {
+		return $default;
+	}
+	return in_array( strtolower( trim( (string) $env ) ), array( '1', 'true', 'yes', 'on' ), true );
+}
+
+/**
+ * Indica si `/wp-json/alcasa/v1/cumpleaneros` debe exigir sesión autenticada de WordPress.
+ * Por defecto `false` (intranet local Ubuntu :8080); activar a `true` en despliegues públicos (Azure).
+ */
+function cvg_alcasa_core_cumpleaneros_require_auth(): bool {
+	return cvg_alcasa_core_env_flag( 'ALCASA_CUMPLEANEROS_REQUIRE_AUTH', false );
+}
+
+/**
  * Devuelve un hash no reversible de la IP del cliente para rate-limit y auditoría sin guardar PII cruda.
  *
- * Se utiliza HMAC-SHA256 con `AUTH_SALT` (de wp-config.php) truncado a 24 caracteres hexadecimales
- * para producir un identificador seudonimizado estable por IP. Lee `REMOTE_ADDR` directamente
- * (sin confiar en cabeceras `X-Forwarded-For` falsificables por el cliente).
+ * Detrás de un proxy inverso confiable (Azure App Service / Nginx con `ALCASA_TRUST_PROXY=1`),
+ * extrae la IP del cliente desde `HTTP_X_CLIENT_IP` o el primer elemento válido de `HTTP_X_FORWARDED_FOR`
+ * para evitar que todos los visitantes compartan la misma IP interna del proxy en el rate-limiter.
  *
  * @return string Hash hexadecimal truncado de 24 caracteres.
  */
 function cvg_alcasa_core_client_ip_hash(): string {
-	$ip = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+	$ip = '';
+	if ( cvg_alcasa_core_env_flag( 'ALCASA_TRUST_PROXY', false ) ) {
+		foreach ( array( 'HTTP_X_CLIENT_IP', 'HTTP_X_FORWARDED_FOR' ) as $header ) {
+			if ( ! empty( $_SERVER[ $header ] ) ) {
+				$raw       = sanitize_text_field( wp_unslash( $_SERVER[ $header ] ) );
+				$parts     = explode( ',', $raw );
+				$candidate = trim( (string) ( $parts[0] ?? '' ) );
+				// Azure puede incluir puerto (`IP:puerto`) en cabeceras reenviadas.
+				$candidate = (string) preg_replace( '/:\d+$/', '', $candidate );
+				if ( filter_var( $candidate, FILTER_VALIDATE_IP ) ) {
+					$ip = $candidate;
+					break;
+				}
+			}
+		}
+	}
+	if ( '' === $ip ) {
+		$remote = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : 'unknown';
+		$ip     = filter_var( $remote, FILTER_VALIDATE_IP ) ? $remote : 'unknown';
+	}
 	$salt = defined( 'AUTH_SALT' ) ? (string) AUTH_SALT : 'cvg-alcasa-salt';
 	return substr( hash_hmac( 'sha256', $ip, $salt ), 0, 24 );
 }
